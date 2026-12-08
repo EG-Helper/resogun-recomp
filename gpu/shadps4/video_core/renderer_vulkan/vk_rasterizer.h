@@ -84,6 +84,10 @@ public:
     void CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, bool src_gds);
     u32 ReadDataFromGds(u32 gsd_offset);
     bool InvalidateMemory(VAddr addr, u64 size, bool assume_locks = false);
+    /// resogun: after a guest protect, puts the page watches back (contents did not change).
+    void ReprotectMemory(VAddr addr, u64 size) {
+        page_manager.Reprotect(addr, size);
+    }
     /// GPU thread, before a write the guest can observe (see Scheduler::WaitHostCopies).
     void WaitHostCopies() {
         DrainDrawPipe();
