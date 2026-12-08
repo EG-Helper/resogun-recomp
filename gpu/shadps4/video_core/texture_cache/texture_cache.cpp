@@ -124,6 +124,28 @@ static void ReadGuestBacking(u64 address, u8* dest, u64 size) {
     runtime_memory_read_backing(static_cast<uintptr_t>(address), dest, size);
 }
 
+// resogun: a download copies `width` texels of each `pitch`-wide row into the staging buffer and
+// leaves the rest of the row as it was, but the whole pitch * height block is then written to the
+// guest. Without this the row padding got stale staging bytes: Eagle City hole 8 reads past the
+// edge of a 272-wide (pitch 288) R16F terrain target, and the garbage there raised the lie and
+// putting grids into spikes (issue 5). The GPU never writes the padding, so it keeps the guest's
+// bytes, read here before the copy is recorded.
+static void KeepRowPadding(const ImageInfo& info, const Vulkan::StagingBufferRef& staging,
+                           u64 size) {
+    const u32 bytes_per_pixel = info.num_bits / 8;
+    if (info.props.is_tiled || info.props.is_block || bytes_per_pixel == 0 ||
+        info.pitch <= info.size.width) {
+        return;
+    }
+    const u64 row = u64{info.pitch} * bytes_per_pixel;
+    const u64 used = u64{info.size.width} * bytes_per_pixel;
+    for (u64 offset = 0; offset + row <= size; offset += row) {
+        ReadGuestBacking(info.guest_address + offset + used, staging.mapped + offset + used,
+                         row - used);
+    }
+    staging.Flush();
+}
+
 void TextureCache::RetireReadbacks() {
     pending_readbacks.Retire([this](u64 tick) { return scheduler.IsFree(tick); },
         [this](auto& entry) {
@@ -419,6 +441,7 @@ std::optional<TextureCache::PendingDownload> TextureCache::RecordImageDownload(I
     ASSERT(download_size <= image.info.guest_size);
     const auto download =
         runtime.GetStagingPool().Request(download_size, MemoryType::HostCached, 16, true);
+    KeepRowPadding(image.info, download, download_size);
     const vk::BufferImageCopy image_download = {
         .bufferOffset = download.offset,
         .bufferRowLength = image.info.pitch,
@@ -450,6 +473,7 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     ASSERT(download_size <= image.info.guest_size);
     const auto download =
         runtime.GetStagingPool().Request(download_size, MemoryType::HostCached, 16, !sync);
+    KeepRowPadding(image.info, download, download_size);
     const vk::BufferImageCopy image_download = {
         .bufferOffset = download.offset,
         .bufferRowLength = image.info.pitch,
