@@ -106,6 +106,8 @@ private:
         // queued it for the present thread (RESOGUN_FRAME_STATS flip latency).
         s64 submit_ns = 0;
         s64 queued_ns = 0;
+        // resogun: already handed to the presenter when queued (RESOGUN_EARLY_PRESENT).
+        bool presented = false;
 
         operator bool() const noexcept {
             return frame != nullptr;

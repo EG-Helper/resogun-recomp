@@ -370,10 +370,12 @@ void VideoOutDriver::Flip(const Request& req) {
     g_resogun_flip_start_ns.store(resogun_mono_ns(), std::memory_order_relaxed);
     g_resogun_flips_shown.fetch_add(1, std::memory_order_relaxed);
     // Update HDR status before presenting, then present the frame (resogun: on the swap thread).
-    RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
-        presenter->SetHDR(hdr);
-        presenter->Present(frame);
-    });
+    if (!req.presented) {
+        RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
+            presenter->SetHDR(hdr);
+            presenter->Present(frame);
+        });
+    }
     Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
                                                 : 0);
 
@@ -800,8 +802,16 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         frame = presenter->PrepareFrame(group, buffer.address_left);
     }
 
+    // resogun: RESOGUN_EARLY_PRESENT=1 hands a frame to the presenter as soon as it is queued
+    // when no other flip waits, instead of at the next vblank tick: the frame then reaches the
+    // display one refresh sooner (queued frames waited ~16 ms at 60 Hz, almost a whole period,
+    // because the game queues right after the tick that released it). The guest still sees the
+    // flip at the tick (Flip: status, events, labels), so its pacing and speed do not change.
+    static const bool early_present = EmulatorSettingsImpl::Flag("RESOGUN_EARLY_PRESENT", false);
+    bool presented = false;
     {
         std::scoped_lock lock{mutex};
+        presented = early_present && requests.empty();
         requests.push({
             .frame = frame,
             .port = port,
@@ -810,6 +820,14 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .eop = is_eop,
             .submit_ns = submit_ns,
             .queued_ns = std::chrono::steady_clock::now().time_since_epoch().count(),
+            .presented = presented,
+        });
+    }
+    // On the thread that queues every flip (the GPU thread), so presents keep their order.
+    if (presented) {
+        RunPresenter([this, frame, hdr = port->is_hdr] {
+            presenter->SetHDR(hdr);
+            presenter->Present(frame);
         });
     }
 }
