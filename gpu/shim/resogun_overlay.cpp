@@ -151,7 +151,7 @@ std::atomic<bool> cheats_open{false};
 int cheat_row = 0;
 bool cheats_dirty = false;
 // Everybody's Golf has no aspect ratio or frame rate patch (Resogun's rows), so those are not listed.
-enum DisplayRow : int { RowMode, RowResolution, RowMonitor, RowVsync, RowLow, RowRender, RowSixty, RowFrameGen, RowSharpen, RowSharpness, RowAniso, RowLod, RowSmaa, RowHd, RowHdr, RowVolume, RowCount };
+enum DisplayRow : int { RowMode, RowResolution, RowMonitor, RowVsync, RowLatency, RowLow, RowRender, RowSixty, RowFrameGen, RowSharpen, RowSharpness, RowAniso, RowLod, RowSmaa, RowHd, RowHdr, RowVolume, RowCount };
 // The render heights the panel steps through (settings.ini render_height; 0 is the game's own).
 constexpr std::array<int, 8> kRenderHeights = {0, 540, 720, 1080, 1440, 1800, 2160, 2880};
 extern "C" int runtime_game_golf_set_render_height(int height);
@@ -390,6 +390,7 @@ void ChangeDisplayRow(int row, int delta) {
         s.tearing = next == 2;
         break;
     }
+    case RowLatency: s.low_latency = !s.low_latency; break;
     case RowLow: // the render size goes live too, when PS4 Pro mode is running
         ResogunSettings::SetLowGraphics(!s.low_graphics_saved);
         runtime_game_golf_set_render_height(s.render_height);
@@ -477,6 +478,11 @@ DisplayRowText DisplayRowAt(int row) {
                 "On waits for the monitor: no tearing, slightly more input delay. Off shows the newest frame "
                 "at each refresh, still without tearing. Off, tearing allowed shows each frame at once: the "
                 "least delay, and the only way past twice the refresh rate."};
+    case RowLatency:
+        return {"Low latency", s.low_latency ? "On" : "Off",
+                "Shows each finished frame at the next refresh instead of holding it for the game's "
+                "next frame tick: about one frame less delay between your button and the screen. The "
+                "game's own timing, and the shot bar's, stay as they are."};
     case RowLow: {
         std::string text = s.low_graphics_saved ? "On" : "Off";
         if (s.low_graphics_saved != s.low_graphics || s.render_resolution != s.startup_render_resolution) {

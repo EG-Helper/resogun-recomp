@@ -152,6 +152,10 @@ struct Values {
     /// With VSync off: present at once, tearing allowed (Vulkan Immediate), instead of the newest
     /// frame at each refresh (Mailbox, which some drivers hold to twice the refresh rate).
     std::atomic<bool> tearing{false};
+    /// Low latency (key low_latency, RESOGUN_EARLY_PRESENT): a finished frame goes to the
+    /// display at once instead of at the next vblank tick, one refresh sooner; the game still
+    /// sees its flip at the tick (VideoOutDriver::SubmitFlipInternal). Off by default.
+    std::atomic<bool> low_latency{false};
     /// SDL display index the window opens on, -1 the primary (key monitor, RESOGUN_MONITOR).
     std::atomic<int> monitor{-1};
     int startup_monitor = -1;

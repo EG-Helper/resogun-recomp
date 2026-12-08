@@ -58,6 +58,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.vsync = Truthy(value);
     } else if (key == "tearing") {
         v.tearing = Truthy(value);
+    } else if (key == "low_latency") {
+        v.low_latency = Truthy(value);
     } else if (key == "monitor") {
         v.monitor = ResogunGraphics::ParseMonitor(value);
     } else if (key == "output_resolution" || key == "window") { // window: its name before Resogun
@@ -173,6 +175,7 @@ std::vector<std::pair<std::string, std::string>> DisplayKeys() {
         {"output_resolution", std::to_string(v.window_width.load()) + "x" + std::to_string(v.window_height.load())},
         {"vsync", v.vsync ? "1" : "0"},
         {"tearing", v.tearing ? "1" : "0"},
+        {"low_latency", v.low_latency ? "1" : "0"},
         {"frame_rate", std::to_string(v.frame_rate.load())},
         {"render_resolution", std::string(RenderResolutionKeys[std::clamp(g.render_resolution, 0, RenderResolutionCount - 1)])},
         {"sharpening", v.sharpening ? "1" : "0"},
@@ -295,7 +298,7 @@ void Load() {
     }
     const std::pair<const char*, const char*> env_keys[] = {
         {"RESOGUN_DISPLAY_MODE", "display_mode"}, {"RESOGUN_VSYNC", "vsync"},
-        {"RESOGUN_TEARING", "tearing"},
+        {"RESOGUN_TEARING", "tearing"},           {"RESOGUN_EARLY_PRESENT", "low_latency"},
         {"RESOGUN_MONITOR", "monitor"},           {"RESOGUN_WINDOW", "output_resolution"},
         {"RESOGUN_OUTPUT_RESOLUTION", "output_resolution"},
         {"RESOGUN_ASPECT_RATIO", "aspect_ratio"},

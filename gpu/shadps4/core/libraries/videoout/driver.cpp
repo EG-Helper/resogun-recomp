@@ -802,12 +802,12 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
         frame = presenter->PrepareFrame(group, buffer.address_left);
     }
 
-    // resogun: RESOGUN_EARLY_PRESENT=1 hands a frame to the presenter as soon as it is queued
+    // resogun: Low latency (settings.ini low_latency, RESOGUN_EARLY_PRESENT=1) hands a frame to the presenter as soon as it is queued
     // when no other flip waits, instead of at the next vblank tick: the frame then reaches the
     // display one refresh sooner (queued frames waited ~16 ms at 60 Hz, almost a whole period,
     // because the game queues right after the tick that released it). The guest still sees the
     // flip at the tick (Flip: status, events, labels), so its pacing and speed do not change.
-    static const bool early_present = EmulatorSettingsImpl::Flag("RESOGUN_EARLY_PRESENT", false);
+    const bool early_present = ResogunSettings::Get().low_latency.load(std::memory_order_relaxed);
     bool presented = false;
     {
         std::scoped_lock lock{mutex};
