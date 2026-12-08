@@ -137,8 +137,11 @@ public:
 
     /// Schedules a copy of pending images for download back to CPU memory.
     void ProcessDownloadImages();
+    /// resogun: bytes_only waits only for copies that share bytes with the range, not merely a
+    /// page: for readers that go through the backing view, which a pending page does not fault.
     bool ResolveReadbacks(VAddr address, u64 size, bool assume_locks = true,
-                          ReadbackSource source = ReadbackSource::Unknown);
+                          ReadbackSource source = ReadbackSource::Unknown,
+                          bool bytes_only = false);
     void CancelReadbacks(VAddr address, u64 size, bool exact = false);
     // resogun: whether a guest-view read of the range would fault on a pending readback, for
     // readers that go through the backing view instead.

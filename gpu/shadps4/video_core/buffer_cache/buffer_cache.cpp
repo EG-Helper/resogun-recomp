@@ -633,13 +633,35 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
     boost::container::small_vector<vk::BufferCopy, 4> copies;
     size_t total_size_bytes{};
     const Buffer* src_buffer{};
+    // resogun: uploads cover whole pages. Eagle City binds a 128 KiB buffer that ends 0xe0 bytes
+    // before a 256x256 R16F terrain target the game reads back every frame, on the same page, and
+    // each upload of that page waited for the GPU (2,300 waits in six holes, 5-15 ms each: the
+    // stutter while a ball flies and lands). A read-only upload waits only for copies over the
+    // bytes it binds; the rest of the page is copied as it is (through the backing view, which
+    // does not fault) and marked CPU-modified again, so a later upload that needs those bytes
+    // still gets the GPU's version. Page protection is left alone (dropping the readback's page
+    // watch instead made geometry flash black). RESOGUN_UPLOAD_PAGE_WAITS=1 waits as before.
+    static const bool page_waits = [] {
+        const char* e = std::getenv("RESOGUN_UPLOAD_PAGE_WAITS");
+        return e && e[0] == '1';
+    }();
+    SkippedRanges skipped;
+    const bool narrow = !is_written && !page_waits;
     memory_tracker->ForEachUploadRange(
         device_addr, size, is_written,
         [&](u64 addr, u64 size) {
             copies.emplace_back(total_size_bytes, addr, size);
             total_size_bytes += size;
         },
-        [&] { src_buffer = UploadCopies(arena, copies, total_size_bytes); });
+        [&] {
+            src_buffer = narrow ? UploadCopies(arena, copies, total_size_bytes, device_addr,
+                                               device_addr + size, &skipped)
+                                : UploadCopies(arena, copies, total_size_bytes);
+        });
+    // After ForEachUploadRange: it holds the region locks while uploading.
+    for (const auto& [address, bytes] : skipped) {
+        memory_tracker->MarkRegionAsCpuModified(address, bytes);
+    }
 
     if (src_buffer) {
         runtime.CopyBuffer(src_buffer, arena, copies);
@@ -651,13 +673,33 @@ bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 
 }
 
 const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::BufferCopy> copies,
-                                        size_t total_size_bytes) {
+                                        size_t total_size_bytes, VAddr needed, VAddr needed_end,
+                                        SkippedRanges* skipped) {
     if (copies.empty()) {
         return nullptr;
     }
     // Resolve before launching host copies: a copy-thread fault could deadlock submission.
     for (const auto& copy : copies) {
-        texture_cache.ResolveReadbacks(copy.dstOffset, copy.size, true, ReadbackSource::BufferUpload);
+        if (!skipped) {
+            texture_cache.ResolveReadbacks(copy.dstOffset, copy.size, true,
+                                           ReadbackSource::BufferUpload);
+            continue;
+        }
+        // resogun: see SynchronizeMemory. The copy threads read the backing view.
+        const VAddr copy_end = copy.dstOffset + copy.size;
+        const VAddr begin = std::clamp<VAddr>(needed, copy.dstOffset, copy_end);
+        const VAddr end = std::clamp<VAddr>(needed_end, begin, copy_end);
+        if (end > begin) {
+            texture_cache.ResolveReadbacks(begin, end - begin, true, ReadbackSource::BufferUpload,
+                                           true);
+        }
+        if (begin > copy.dstOffset &&
+            texture_cache.ReadbackBlocksRead(copy.dstOffset, begin - copy.dstOffset)) {
+            skipped->emplace_back(copy.dstOffset, begin - copy.dstOffset);
+        }
+        if (copy_end > end && texture_cache.ReadbackBlocksRead(end, copy_end - end)) {
+            skipped->emplace_back(end, copy_end - end);
+        }
     }
     ResogunStats::buffer_upload_bytes.fetch_add(total_size_bytes, std::memory_order_relaxed);
     const auto staging = staging_pool.Request(total_size_bytes, MemoryType::HostUncached);

@@ -167,14 +167,14 @@ void TextureCache::RetireReadbacks() {
 }
 
 bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
-                                    ReadbackSource source) {
+                                    ReadbackSource source, bool bytes_only) {
     if (!deferred_readbacks || !has_pending_readbacks.load(std::memory_order_acquire)) return false;
     // resogun: image uploads read, and frees drop, exactly the image's bytes. A copy of a
     // neighboring image that only shares a page is published later over other bytes. Only with
     // stale readbacks: otherwise pending pages are read-protected and the copy threads fault.
-    const bool exact = ExactReadbackWaits() &&
+    const bool exact = bytes_only || (ExactReadbackWaits() &&
         (source == ReadbackSource::ImageRefresh || source == ReadbackSource::BufferForImage ||
-         source == ReadbackSource::ImageFree);
+         source == ReadbackSource::ImageFree));
     {
         std::scoped_lock lock{readback_mutex};
         // Stale mode, byte rule: a game can write every frame to the page that holds a
