@@ -2162,6 +2162,18 @@ struct PipelineCache::BackgroundWarmup {
     bool finished = false;
     bool restore_only = false; ///< on demand: stored binaries only, no compiles, no compute
     std::atomic<u32> missed{0};
+    /// resogun: restore misses, compiled one at a time once the restores are done.
+    struct Missed {
+        GraphicsPipelineKey key{};
+        GraphicsPipeline::SerializationSupport sdata{};
+        std::array<const Shader::Info*, MaxShaderStages> infos{};
+        std::array<vk::ShaderModule, MaxShaderStages> modules{};
+        std::optional<Shader::Gcn::FetchShaderData> fetch;
+    };
+    std::mutex missed_mutex;
+    std::vector<Missed> missed_list;
+    bool compiling = false;
+    std::atomic<u32> compiled{0};
     u32 loaded = 0, threads = 0;
     std::chrono::steady_clock::time_point started, last_batch;
     std::chrono::steady_clock::time_point last_pump{}, last_report{};
@@ -2422,10 +2434,13 @@ void PipelineCache::PumpWarmUp() {
                     instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
                     no_runtime_infos, fetch, modules, sdata, true);
                 if (built.graphics->RestoreMissed()) {
-                    // No stored binary: compiling it here would compete with the game for the
-                    // driver (frames of 1-2 s); the first draw that needs it builds it.
+                    // No stored binary: compiling it now would compete with the restores and
+                    // the game for the driver (thousands at once made frames of 1-2 s). It is
+                    // compiled after them, one at a time (CompileMissed).
                     warm.missed.fetch_add(1, std::memory_order_relaxed);
                     warm.done.fetch_add(1, std::memory_order_relaxed);
+                    std::scoped_lock lock{warm.missed_mutex};
+                    warm.missed_list.push_back({graphics_key, sdata, infos, modules, fetch});
                     return true;
                 }
             }
@@ -2446,11 +2461,39 @@ void PipelineCache::PumpWarmUp() {
     if (warm.reading || !warm.read.Empty() || !warm.pool->Idle() || !warm.built.Empty()) {
         return;
     }
+    // resogun: the saved keys the restores missed (about 100 in every session: their binaries
+    // were never stored) are compiled now, one at a time on one warm-up thread, and their
+    // binaries stored, so the next start restores them too and no draw waits for them.
+    // RESOGUN_PRELOAD_COMPILE=0 leaves them to their draws.
+    if (warm.restore_only && !warm.compiling && !warm.missed_list.empty() &&
+        EmulatorSettingsImpl::Flag("RESOGUN_PRELOAD_COMPILE", true)) {
+        warm.compiling = true;
+        std::printf("Pipeline warm-up: %u of %u restored in %.2f s; compiling %zu without a stored "
+                    "binary on one thread\n",
+                    warm.loaded, warm.total.load(),
+                    std::chrono::duration<double>(now - warm.started).count(),
+                    warm.missed_list.size());
+        warm.pool->Push([this, &warm] {
+            for (auto& m : warm.missed_list) {
+                if (warm.stopping.load(std::memory_order_relaxed)) {
+                    break;
+                }
+                BackgroundWarmup::Built built{m.key, {}};
+                built.graphics = std::make_unique<GraphicsPipeline>(
+                    instance, scheduler, desc_heap, profile, m.key, *pipeline_cache, m.infos,
+                    no_runtime_infos, m.fetch, m.modules, m.sdata, true);
+                warm.compiled.fetch_add(1, std::memory_order_relaxed);
+                warm.built.Push(std::move(built));
+            }
+            return true;
+        });
+        return;
+    }
     std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s in the background (%u threads); "
-                "%u without a stored binary left to their draws\n",
+                "%u without a stored binary, %u of them compiled\n",
                 warm.loaded, warm.total.load(),
                 std::chrono::duration<double>(now - warm.started).count(), warm.threads,
-                warm.missed.load());
+                warm.missed.load(), warm.compiled.load());
     LOG_INFO(Render, "Preloaded {} pipelines in the background", warm.loaded);
     ReportPipelineBinaryCache();
     std::printf("Warm-up profile: reader wall %.3f s, entries %.3f s, shader IO/meta %.3f s, "
