@@ -403,6 +403,15 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     if (UseOnDemandPipelines(binary_cache, instance.GetPipelineBinaryGlobalKey().keySize != 0,
                             capture_only)) {
         rasterizer->GetPipelineCache().StartOnDemand();
+        // resogun: on demand, each saved pipeline was restored at its first draw, and the draw
+        // waited: 30 restores at 5-10 ms each held one frame for 150-200 ms the first time a
+        // scene used them (the shot bar, the putt). Restore them on the warm-up threads while
+        // the game runs instead; a draw that comes first still builds its own. Stored binaries
+        // only: compiling the thousands of saved keys without one made frames of 1-2 s
+        // (RESOGUN_PRELOAD_PIPELINES=0 turns it off).
+        if (EmulatorSettingsImpl::Flag("RESOGUN_PRELOAD_PIPELINES", true)) {
+            rasterizer->GetPipelineCache().StartBackgroundWarmUp(true);
+        }
         return;
     }
 

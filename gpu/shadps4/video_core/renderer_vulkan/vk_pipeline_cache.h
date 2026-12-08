@@ -158,7 +158,9 @@ public:
     void WarmUp(const std::function<void(u32 done, u32 total)>& progress = {});
     /// resogun: the same load on low-priority threads while the game runs; the GPU thread takes
     /// the results a few at a time (PumpWarmUp). False when it cannot (zip archive store).
-    bool StartBackgroundWarmUp();
+    /// With `restore_only` (the on-demand preload) only graphics pipelines with a stored binary
+    /// are made; the rest are left to the draws that need them.
+    bool StartBackgroundWarmUp(bool restore_only = false);
     void StartOnDemand();
     void Sync();
     void ReportCompilerStats();

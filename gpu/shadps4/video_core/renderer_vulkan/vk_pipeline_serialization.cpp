@@ -844,6 +844,7 @@ void ReportPipelineBinaryCache() {
 }
 
 thread_local bool g_resogun_background_compile = false;
+thread_local bool g_resogun_restore_only = false;
 
 vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     vk::Device device, vk::PipelineCache cache, const vk::GraphicsPipelineCreateInfo& info,
@@ -2159,13 +2160,15 @@ struct PipelineCache::BackgroundWarmup {
     u64 pump_ns = 0, pump_max_ns = 0, pump_gap_max_ns = 0;
     u32 batches = 0;
     bool finished = false;
+    bool restore_only = false; ///< on demand: stored binaries only, no compiles, no compute
+    std::atomic<u32> missed{0};
     u32 loaded = 0, threads = 0;
     std::chrono::steady_clock::time_point started, last_batch;
     std::chrono::steady_clock::time_point last_pump{}, last_report{};
     std::unique_ptr<WarmupPool> pool; ///< last: its jobs use the members above
 };
 
-bool PipelineCache::StartBackgroundWarmUp() {
+bool PipelineCache::StartBackgroundWarmUp(bool restore_only) {
     if (!Storage::DataBase::Instance().ConcurrentReads()) {
         return false;
     }
@@ -2175,7 +2178,16 @@ bool PipelineCache::StartBackgroundWarmUp() {
     background = new BackgroundWarmup;
     auto& warm = *background;
     warm.started = std::chrono::steady_clock::now();
+    warm.restore_only = restore_only;
     warm.threads = WarmupThreadCount(std::max(1u, std::thread::hardware_concurrency()));
+    if (restore_only) {
+        // Restores contend for the driver: with 6 threads 5,400 of them took 20 s, with 2 they
+        // took 9-12 s and left more of the CPU to the game (RESOGUN_PRELOAD_THREADS overrides).
+        warm.threads = std::min(warm.threads, 2u);
+        if (const char* n = std::getenv("RESOGUN_PRELOAD_THREADS"); n && std::atoi(n) > 0) {
+            warm.threads = u32(std::atoi(n));
+        }
+    }
     warm.pool = std::make_unique<WarmupPool>(warm.threads, true);
     // The first job reads the whole store; with one thread the builds queue behind it.
     warm.pool->Push([this, &warm] {
@@ -2191,7 +2203,8 @@ bool PipelineCache::StartBackgroundWarmUp() {
         warm.reading = false;
         return true;
     });
-    std::printf("Pipeline warm-up: loading in the background (%u threads)\n", warm.threads);
+    std::printf("Pipeline warm-up: loading in the background (%u threads%s)\n", warm.threads,
+                restore_only ? ", stored binaries only" : "");
     return true;
 }
 
@@ -2360,6 +2373,10 @@ void PipelineCache::PumpWarmUp() {
             warm.done.fetch_add(1, std::memory_order_relaxed); // the game compiled it first
             continue;
         }
+        if (warm.restore_only && entry.compute) {
+            warm.done.fetch_add(1, std::memory_order_relaxed); // compute keeps no binaries
+            continue;
+        }
         std::array<const Shader::Info*, MaxShaderStages> infos{};
         std::array<vk::ShaderModule, MaxShaderStages> modules{};
         std::optional<Shader::Gcn::FetchShaderData> fetch;
@@ -2399,9 +2416,18 @@ void PipelineCache::PumpWarmUp() {
                     instance, scheduler, desc_heap, profile, *pipeline_cache, compute_key,
                     *infos[0], modules[0], compute_data, true);
             } else {
+                g_resogun_restore_only = warm.restore_only;
+                SCOPE_EXIT { g_resogun_restore_only = false; };
                 built.graphics = std::make_unique<GraphicsPipeline>(
                     instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
                     no_runtime_infos, fetch, modules, sdata, true);
+                if (built.graphics->RestoreMissed()) {
+                    // No stored binary: compiling it here would compete with the game for the
+                    // driver (frames of 1-2 s); the first draw that needs it builds it.
+                    warm.missed.fetch_add(1, std::memory_order_relaxed);
+                    warm.done.fetch_add(1, std::memory_order_relaxed);
+                    return true;
+                }
             }
             warm.built.Push(std::move(built));
             return true;
@@ -2420,9 +2446,11 @@ void PipelineCache::PumpWarmUp() {
     if (warm.reading || !warm.read.Empty() || !warm.pool->Idle() || !warm.built.Empty()) {
         return;
     }
-    std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s in the background (%u threads)\n",
+    std::printf("Pipeline warm-up: %u of %u pipelines in %.2f s in the background (%u threads); "
+                "%u without a stored binary left to their draws\n",
                 warm.loaded, warm.total.load(),
-                std::chrono::duration<double>(now - warm.started).count(), warm.threads);
+                std::chrono::duration<double>(now - warm.started).count(), warm.threads,
+                warm.missed.load());
     LOG_INFO(Render, "Preloaded {} pipelines in the background", warm.loaded);
     ReportPipelineBinaryCache();
     std::printf("Warm-up profile: reader wall %.3f s, entries %.3f s, shader IO/meta %.3f s, "

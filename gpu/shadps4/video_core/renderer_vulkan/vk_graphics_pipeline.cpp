@@ -600,9 +600,15 @@ void GraphicsPipeline::CreateHandles(vk::PipelineCache pipeline_cache,
 
     const auto binary_directory = Common::FS::GetShaderCachePath(Common::ElfInfo::Instance().GameSerial()) /
         "pipeline-binaries";
+    const bool restore_only = preloading && g_resogun_restore_only;
     auto [pipeline_result, pipe] =
         CreateCachedGraphicsPipeline(device, pipeline_cache, state->info, key,
-                                     instance.GetPipelineBinaryGlobalKey(), binary_directory);
+                                     instance.GetPipelineBinaryGlobalKey(), binary_directory,
+                                     restore_only);
+    if (restore_only && pipeline_result == vk::Result::ePipelineCompileRequired) {
+        restore_missed = true; // no stored binary: the first draw builds it
+        return;
+    }
     ASSERT_MSG(pipeline_result == vk::Result::eSuccess, "Failed to create graphics pipeline: {}",
                vk::to_string(pipeline_result));
     pipeline = std::move(pipe);
@@ -617,7 +623,13 @@ void GraphicsPipeline::CreateHandles(vk::PipelineCache pipeline_cache,
         square_info.pColorBlendState = &square_blending;
         auto [square_result, square] =
             CreateCachedGraphicsPipeline(device, pipeline_cache, square_info, key,
-                                         instance.GetPipelineBinaryGlobalKey(), binary_directory);
+                                         instance.GetPipelineBinaryGlobalKey(), binary_directory,
+                                         restore_only);
+        if (restore_only && square_result == vk::Result::ePipelineCompileRequired) {
+            pipeline.reset();
+            restore_missed = true;
+            return;
+        }
         ASSERT_MSG(square_result == vk::Result::eSuccess,
                    "Failed to create the squaring pipeline: {}", vk::to_string(square_result));
         square_pipeline = std::move(square);

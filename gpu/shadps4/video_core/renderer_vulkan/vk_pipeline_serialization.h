@@ -67,6 +67,9 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
 /// resogun: set on threads building optimized pipelines behind fast-linked ones; their driver
 /// time then goes to the pipeline library counters instead of the draw-path compile cost.
 extern thread_local bool g_resogun_background_compile;
+/// resogun: set on warm-up threads that may only restore stored binaries (the on-demand preload):
+/// a preloading GraphicsPipeline then compiles nothing and reports RestoreMissed() instead.
+extern thread_local bool g_resogun_restore_only;
 void ReportPipelineBinaryCache();
 
 void RegisterPipelineData(const ComputePipelineKey& key,

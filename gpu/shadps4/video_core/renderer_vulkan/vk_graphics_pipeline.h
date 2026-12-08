@@ -157,6 +157,12 @@ public:
         }
     }
 
+    /// resogun: built under g_resogun_restore_only without a stored binary: no Vulkan pipeline
+    /// exists, and the pipeline must not be published.
+    bool RestoreMissed() const noexcept {
+        return restore_missed;
+    }
+
     // resogun: switch from compiler-owned snapshots to live stage data on publication.
     void PublishStages(std::span<const Shader::Info*, MaxShaderStages> infos) {
         std::ranges::copy(infos, stages.begin());
@@ -209,6 +215,7 @@ private:
     std::shared_ptr<OptimizedPipeline> optimized;
     std::optional<const Shader::Gcn::FetchShaderData> fetch_shader{};
     vk::UniquePipeline square_pipeline;
+    bool restore_missed = false;
     std::atomic<bool> handles_ready{true};
     AsyncJob<bool> handle_job;
 };
