@@ -194,6 +194,9 @@ private:
         }
     };
     IntervalList<Backing> resident_ranges;
+    /// resogun: backing memory is handed out from chunks (see EnsureResident).
+    vk::DeviceMemory resident_chunk{};
+    u64 resident_chunk_used{};
 
     u32 arena_memory_type_index{};
     u32 block_size{};

@@ -584,17 +584,35 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     }
     ResogunStats::Timer timer{ResogunStats::t_resident};
 
-    const vk::MemoryAllocateInfo alloc_info = {
-        .allocationSize = resident_blocks << block_shift,
-        .memoryTypeIndex = arena_memory_type_index,
+    // resogun: backing memory comes from 64 MiB chunks; it is never released. A 3D menu or course
+    // load used to make ~270 allocations of ~140 KiB here in one frame, ~0.34 ms each (92 ms).
+    // Every range is whole blocks, so offsets in a chunk keep the buffer's alignment.
+    constexpr u64 RESIDENT_CHUNK = 64_MB;
+    const u64 needed = u64(resident_blocks) << block_shift;
+    const auto allocate = [&](u64 size) {
+        return Vulkan::Check(instance.GetDevice().allocateMemory(vk::MemoryAllocateInfo{
+            .allocationSize = size,
+            .memoryTypeIndex = arena_memory_type_index,
+        }));
     };
-    const auto device_memory = Vulkan::Check(instance.GetDevice().allocateMemory(alloc_info));
+    vk::DeviceMemory device_memory;
+    u64 memory_offset{};
+    if (needed > RESIDENT_CHUNK / 4) {
+        device_memory = allocate(needed);
+    } else {
+        if (!resident_chunk || resident_chunk_used + needed > RESIDENT_CHUNK) {
+            resident_chunk = allocate(RESIDENT_CHUNK);
+            resident_chunk_used = 0;
+        }
+        device_memory = resident_chunk;
+        memory_offset = resident_chunk_used;
+        resident_chunk_used += needed;
+    }
 
     boost::container::small_vector<vk::BufferCopy, 8> copies;
     const auto staging =
         staging_pool.Request(resident_blocks * sizeof(vk::DeviceAddress), MemoryType::HostUncached);
 
-    u64 memory_offset{};
     ArenaBinds* binds = BindsForArena(arena);
     auto* bda_addrs = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
     u64 offset = staging.offset;
