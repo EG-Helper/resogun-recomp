@@ -300,7 +300,12 @@ void TextureCache::ReportImageCreates() {
     std::scoped_lock lock{mutex};
     static constexpr const char* bindings[] = {"texture", "storage", "render target",
                                                "depth target", "video out"};
-    std::printf("Image creates: %llu in 5 s\n", static_cast<unsigned long long>(images_created));
+    std::printf("Image creates: %llu in 5 s; video memory in use %llu MiB (collection from %llu, "
+                "pressure %llu)\n",
+                static_cast<unsigned long long>(images_created),
+                static_cast<unsigned long long>(total_used_memory >> 20),
+                static_cast<unsigned long long>(trigger_gc_memory >> 20),
+                static_cast<unsigned long long>(pressure_gc_memory >> 20));
     std::ranges::sort(create_stats, std::greater{}, &CreateStat::count);
     for (u32 i = 0; i < 8 && create_stats[i].count; ++i) {
         const auto& s = create_stats[i];
@@ -1939,10 +1944,22 @@ void TextureCache::GarbageCollectImages() {
     u64 ticks_to_destroy = 0;
     size_t num_deletions = 0;
 
+    // resogun: below the pressure mark an image is evicted once unused for a minute, not 16
+    // ticks (about half a second here, ticks being GPU submissions at ~30 a second). Everybody's
+    // Golf comes back to its course textures every few seconds: on a 16 GB card with 4 GB in
+    // use (collection from 3 GB) it rebuilt 100-600 textures every 5 s, 90% of them evicted
+    // shortly before, and their uploads (500-800 MB at once) made frames of 50-67 ms. Under
+    // pressure and at the critical mark the old ages hold, so a card short of memory frees it
+    // as fast as before.
+    const u64 idle_minute = [&] {
+        constexpr u64 Seconds = 60;
+        const u64 size = gc_tick_at_second.size();
+        return gc_tick - gc_tick_at_second[(gc_last_second - Seconds) % size];
+    }();
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
         aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
-        ticks_to_destroy = aggresive ? 160 : pressured ? 80 : 16;
+        ticks_to_destroy = aggresive ? 160 : pressured ? 80 : std::max<u64>(16, idle_minute);
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
         num_deletions = aggresive ? 40 : pressured ? 20 : 10;
     };
@@ -2061,6 +2078,17 @@ void TextureCache::RunGarbageCollector() {
     {
         std::scoped_lock lock{mutex};
         ApplyBackingWrites();
+    }
+    const u64 second = u64(std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count());
+    if (second != gc_last_second) {
+        const u64 size = gc_tick_at_second.size();
+        for (u64 s = std::max(gc_last_second + 1, second - std::min(second, size - 1)); s <= second;
+             ++s) {
+            gc_tick_at_second[s % size] = gc_tick;
+        }
+        gc_last_second = second;
     }
 
     GarbageCollectImages();

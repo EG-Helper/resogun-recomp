@@ -495,6 +495,10 @@ private:
     u64 pressure_gc_samplers = 0;
     u64 critical_gc_samplers = 0;
     u64 gc_tick = 0;
+    /// resogun: gc_tick at each of the last seconds (steady clock, by second modulo the size), so
+    /// the collector can tell which images went unused for a number of seconds.
+    std::array<u64, 128> gc_tick_at_second{};
+    u64 gc_last_second = 0;
     Common::LeastRecentlyUsedCache<ImageId, u64> lru_cache;
     Common::LeastRecentlyUsedCache<u64, u64> sampler_lru_cache;
     const bool readback_linear_images;
