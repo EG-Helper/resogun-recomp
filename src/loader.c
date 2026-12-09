@@ -134,6 +134,9 @@ static void describe_address(char *out, size_t size, uintptr_t address) {
     }
     snprintf(out,size,"%p",(void *)address);
 }
+/* resogun (RESOGUN_PERF_DIAG): the module, or guest offset, of an address, for the GPU side's
+ * reports (the instruction whose fault asked for a buffer readback). */
+void runtime_describe_address(char *out, size_t size, uintptr_t address) { describe_address(out,size,address); }
 static int fatal_reported;
 static LONG fatal_exception(EXCEPTION_POINTERS *info) {
     if (__atomic_exchange_n(&fatal_reported,1,__ATOMIC_ACQ_REL)) { Sleep(INFINITE); }
@@ -1296,3 +1299,7 @@ int main(int argc, char **argv) {
 #endif
     fail("entry unexpectedly returned");
 }
+#ifndef _WIN32
+/* resogun (RESOGUN_PERF_DIAG): the Windows version names the module. */
+void runtime_describe_address(char *out, size_t size, uintptr_t address) { snprintf(out,size,"%p",(void *)address); }
+#endif

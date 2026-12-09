@@ -23,6 +23,7 @@ uint64_t runtime_read_tsc() { return runtime_process_time_counter(); }
 int32_t* runtime_errno() { std::abort(); }
 int runtime_memory_write_backing(uintptr_t, const void*, uint64_t) { std::abort(); }
 void runtime_memory_read_backing(uintptr_t, void*, uint64_t) { std::abort(); }
+void runtime_describe_address(char*, size_t, uintptr_t) { std::abort(); }
 uint64_t runtime_wait_begin() { return 0; }
 void runtime_wait_end(const char*, uint64_t, const char*, long long) {}
 const char* runtime_current_thread_name() { return "host"; }

@@ -229,6 +229,16 @@ struct PageManager::Impl {
     // resogun: puts the watches back on the watched pages in a range whose host protection the
     // guest has just changed (its protect reaches the host pages as they are, watched or not).
     // Watch counts are unchanged; pages nobody watches keep the guest's protection.
+    bool IsReadWatched(VAddr addr, u64 size) const {
+        const u64 page_end = Common::DivCeil(addr + size, PM_PAGE_SIZE);
+        for (u64 page = addr >> PM_PAGE_BITS; page < page_end; ++page) {
+            if (cached_pages[page].num_read_watchers != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void Reprotect(VAddr addr, u64 size) {
         RENDERER_TRACE;
         size_t page = addr >> PM_PAGE_BITS;
@@ -485,6 +495,10 @@ void PageManager::OnGpuUnmap(VAddr address, size_t size) {
 
 void PageManager::Reprotect(VAddr addr, u64 size) const {
     impl->Reprotect(addr, size);
+}
+
+bool PageManager::IsReadWatched(VAddr addr, u64 size) const {
+    return impl->IsReadWatched(addr, size);
 }
 
 template <bool track, bool is_read>

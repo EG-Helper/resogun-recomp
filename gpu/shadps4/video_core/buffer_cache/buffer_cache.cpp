@@ -150,6 +150,7 @@ void BufferCache::ExtendWriteFault(VAddr device_addr) {
 }
 
 static bool PerfDiag();
+extern "C" void runtime_describe_address(char* out, size_t size, uintptr_t address);
 // resogun (RESOGUN_PERF_DIAG): CPU write faults that downloaded GPU data, and how many of them
 // hit a byte the GPU wrote (the rest only share its 4 KiB page).
 static std::atomic<u64> write_downloads{0}, write_downloads_inside{0};
@@ -195,18 +196,18 @@ static bool PerfDiag() {
 // resogun (RESOGUN_PERF_DIAG): the last GPU writer of each 4 KiB page (ResogunStats::
 // gpu_write_tag when it was bound for writing) and the size of that binding.
 struct GpuWriterNote {
-    u64 tag, size;
+    u64 tag, size, tick;
 };
 static std::mutex gpu_writers_mutex;
 static std::unordered_map<u64, GpuWriterNote> gpu_writers;
-static void NoteGpuWrite(VAddr address, u64 size) {
+static void NoteGpuWrite(VAddr address, u64 size, u64 tick) {
     if (!PerfDiag()) {
         return;
     }
     std::scoped_lock lock{gpu_writers_mutex};
     const u64 first = address >> 12, last = std::min((address + size - 1) >> 12, first + 1023);
     for (u64 page = first; page <= last; ++page) {
-        gpu_writers[page] = {ResogunStats::gpu_write_tag, size};
+        gpu_writers[page] = {ResogunStats::gpu_write_tag, size, tick};
     }
 }
 static GpuWriterNote GpuWriterOf(VAddr address) {
@@ -303,9 +304,31 @@ void BufferCache::DownloadMemory(const Buffer* arena, VAddr device_addr, u64 siz
     }
     runtime.CopyBuffer(arena, download.buffer, copies);
     const auto finish_start = std::chrono::steady_clock::now();
+    const u64 copy_tick = scheduler.CurrentTick();
+    const u64 gpu_tick = scheduler.GetWorkSemaphore()->KnownGpuTick();
+    const u64 fault_rip = ResogunStats::fault_rip.load(std::memory_order_relaxed);
     scheduler.Finish();
-    NoteReadback(arena_base + copies[0].srcOffset, total_size_bytes,
-                 std::chrono::steady_clock::now() - finish_start);
+    const auto waited = std::chrono::steady_clock::now() - finish_start;
+    // resogun (RESOGUN_PERF_DIAG): a long wait, the reader, and how far the GPU was from the
+    // writer's submission (written at tick W, GPU done G, copy recorded in C).
+    if (PerfDiag() && waited > std::chrono::milliseconds(8)) {
+        const VAddr first = arena_base + copies[0].srcOffset;
+        const GpuWriterNote writer = GpuWriterOf(first);
+        char reader[160] = "no fault";
+        if (const u64 rip = fault_rip & ~(1ull << 63)) {
+            runtime_describe_address(reader, sizeof(reader), rip);
+        }
+        std::printf("Buffer readback wait: %.1f ms, %llu bytes at %#llx by %s (%s); writer %016llx "
+                    "at tick %llu, GPU done %llu, copy tick %llu\n",
+                    std::chrono::duration<double, std::milli>(waited).count(),
+                    static_cast<unsigned long long>(total_size_bytes),
+                    static_cast<unsigned long long>(first), fault_rip >> 63 ? "write" : "read",
+                    reader, static_cast<unsigned long long>(writer.tag),
+                    static_cast<unsigned long long>(writer.tick),
+                    static_cast<unsigned long long>(gpu_tick),
+                    static_cast<unsigned long long>(copy_tick));
+    }
+    NoteReadback(arena_base + copies[0].srcOffset, total_size_bytes, waited);
 
     download.buffer->Invalidate(download.offset, download.size);
     for (const auto& copy : copies) {
@@ -454,7 +477,7 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     }
     if (is_written) {
         gpu_modified_ranges.Add(device_addr, size);
-        NoteGpuWrite(device_addr, size);
+        NoteGpuWrite(device_addr, size, scheduler.CurrentTick());
     }
     return {arena, arena->Offset(device_addr)};
 }

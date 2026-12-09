@@ -34,7 +34,12 @@
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
 
+extern "C" void runtime_memory_read_backing(uintptr_t address, void* data, uint64_t size);
+
 namespace Vulkan {
+
+/// resogun: the page manager AmdGpu::read_shader_memory asks which pages would fault.
+static const VideoCore::PageManager* shader_memory_pages = nullptr;
 
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
@@ -64,6 +69,17 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     memory->SetRasterizer(this);
 
     GpuProfiler::Init(instance, scheduler);
+    // resogun: shader header searches read read-protected pages from the backing, without a
+    // fault (AmdGpu::read_shader_memory): a read fault downloads a 512 KiB window of GPU writes.
+    shader_memory_pages = &page_manager;
+    AmdGpu::read_shader_memory = [](const void* address, void* out, std::size_t size) {
+        const VAddr addr = reinterpret_cast<VAddr>(address);
+        if (!shader_memory_pages || !shader_memory_pages->IsReadWatched(addr, size)) {
+            return false;
+        }
+        runtime_memory_read_backing(addr, out, size);
+        return true;
+    };
     if (DrawPipeWanted()) {
         constant_ring = std::make_unique<ConstantRing>(instance, scheduler);
         draw_pipe = std::make_unique<DrawPipe>(&RunDrawPacket, this);
