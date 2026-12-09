@@ -419,9 +419,15 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     {
         // RESOGUN_COMPILE_THREADS=N (1..16) overrides the count, for measurements.
         const char* threads_env = std::getenv("RESOGUN_COMPILE_THREADS");
+        // Half the threads, and three quarters (up to 12) above 8 threads: on a first visit the
+        // builds queued for a free worker (Everybody's Golf hole 1, empty caches, 16 threads: 6
+        // workers 51 s of pipeline waits and 630 s queued, 12 workers 39 s and 172 s). The
+        // workers run at low priority; 8 threads or fewer keep half, so weaker CPUs are as before.
+        const unsigned available = ResogunThreads::Available();
         const auto count = threads_env && std::atoi(threads_env) > 0
                                ? std::clamp(unsigned(std::atoi(threads_env)), 1u, 16u)
-                               : std::clamp(ResogunThreads::Available() / 2, 1u, 6u);
+                           : available <= 8 ? std::max(1u, available / 2)
+                                            : std::min(available * 3 / 4, 12u);
         const auto capture_count = std::min(2u, std::max(1u, ResogunThreads::Available() / 4));
         for (unsigned i = 0; i < count; ++i) {
             auto [result, worker_cache] = instance.GetDevice().createPipelineCacheUnique({});
