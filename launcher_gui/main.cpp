@@ -68,7 +68,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS, ID_DISPLAY_NOTE, ID_GRAPHICS_NOTE,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -2130,6 +2130,7 @@ void load_option_controls() {
     fill_combo(ID_LOD, lod_modes, settings.get("texture_lod_bias") == "auto" || setting_on("texture_lod_bias", false) ? "auto" : "off");
     check(ID_HDR, setting_on("hdr", false));
     check(ID_FRAMEGEN, setting_on("frame_generation", false));
+    check(ID_POPIN, setting_on("shader_pop_in", false));
     fill_combo(ID_VOLUME, volumes, settings.get("audio_volume", "100"));
     fill_combo(ID_SPEAKERS, speakers, settings.get("audio_channels", "auto"));
     fill_combo(ID_DEADZONE, deadzones, settings.get("pad_deadzone", "0"));
@@ -2181,6 +2182,7 @@ bool option_command(int id, int code) {
     case ID_LOD: pick("texture_lod_bias", lod_modes); break;
     case ID_HDR: toggle("hdr"); break;
     case ID_FRAMEGEN: toggle("frame_generation"); break;
+    case ID_POPIN: toggle("shader_pop_in"); break;
     case ID_VOLUME: pick("audio_volume", volumes); break;
     case ID_SPEAKERS: pick("audio_channels", speakers); break;
     case ID_DEADZONE: pick("pad_deadzone", deadzones); break;
@@ -2302,13 +2304,19 @@ void create_controls() {
         30, 212, 640, 22, ID_HDR);
     add(PageGraphics, L"BUTTON", L"Frame generation (NVIDIA DLSS, GeForce RTX 40 and 50 series)", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 240, 640, 22, ID_FRAMEGEN);
+    // settings.ini shader_pop_in: draw late instead of pausing for shaders still building (vk_rasterizer.cpp).
+    add(PageGraphics, L"BUTTON", L"Fewer pauses on first visits (objects may pop in late)", BS_AUTOCHECKBOX | WS_TABSTOP,
+        30, 268, 640, 22, ID_POPIN);
     add(PageGraphics, L"STATIC",
         L"SMAA smooths jagged edges; off keeps the game's own look. Anisotropic filtering keeps fairways and greens sharp "
         L"at a slant. High-res texture detail picks sharper texture levels above 1080 lines and can add a little shimmer. "
         L"Frame generation adds a generated frame between each two of the game's, for up to twice the frames on a high "
         L"refresh rate display; fast-moving objects can smear. HDR and turning frame generation on apply at the next "
-        L"start; the rest also change in the game's Display Settings (F10).",
-        SS_LEFT, 30, 272, 650, 110, ID_GRAPHICS_NOTE);
+        L"start; the rest also change in the game's Display Settings (F10). The first time you see a place or outfit, "
+        L"its shaders are built and the game pauses for them (longer on slower PCs; later visits are smooth). Fewer "
+        L"pauses roughly halves that wait, but objects can pop in late and a frame can briefly flash; it applies at "
+        L"the next start.",
+        SS_LEFT, 30, 298, 650, 130, ID_GRAPHICS_NOTE);
 
     // Sound & controls
     row(PageControls, L"Master volume", 50, ID_VOLUME);
