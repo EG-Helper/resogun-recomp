@@ -54,7 +54,18 @@ struct ImageSpecialization {
     // FIXME any pipeline cache changes needed?
     u32 num_bindings = 0;
 
-    bool operator==(const ImageSpecialization&) const = default;
+    // resogun: is_srgb is left out. No shader code reads it (an sRGB texture is decoded by its
+    // view format), so permutations that differ only there have the same SPIR-V. Compared, every
+    // mix of sRGB and linear textures bound to a shader made a permutation of its own:
+    // Everybody's Golf compiled 220-450 a session, about 130 on the GPU thread as hole 1 starts
+    // (680 ms), and saved up to 333 of one program, past the 64 the store loads. Still set and
+    // saved, so saved permutations and the pipeline keys that name them stay as they are.
+    bool operator==(const ImageSpecialization& other) const {
+        return type == other.type && is_integer == other.is_integer &&
+               is_storage == other.is_storage && is_cube == other.is_cube &&
+               dst_select == other.dst_select && num_conversion == other.num_conversion &&
+               num_bindings == other.num_bindings;
+    }
 };
 
 struct FMaskSpecialization {
