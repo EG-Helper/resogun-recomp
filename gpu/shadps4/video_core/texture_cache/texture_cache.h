@@ -512,6 +512,12 @@ private:
         const char* value = std::getenv("RESOGUN_STALE_READBACK");
         return value && value[0] == '1';
     }();
+    /// resogun: CPU reads beside a pending copy on its edge page release that page as writes do
+    /// (ResolveReadbacks); RESOGUN_READBACK_EDGE_READS=0 makes them wait for the GPU again.
+    const bool edge_reads = [] {
+        const char* value = std::getenv("RESOGUN_READBACK_EDGE_READS");
+        return !value || value[0] != '0';
+    }();
     template <bool track>
     void WatchReadback(VAddr address, u64 size);
     struct ReadbackImageStat {

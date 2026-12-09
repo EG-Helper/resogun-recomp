@@ -186,8 +186,14 @@ bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
                     pending_readbacks.FillSnapshots(ReadGuestBacking); // before the page opens
                     UnwatchReadback(entry);
                 });
-        } else if (source == ReadbackSource::CpuWrite &&
+        } else if ((source == ReadbackSource::CpuWrite ||
+                    (source == ReadbackSource::CpuRead && edge_reads)) &&
                    !ResogunToggle::Disabled(ResogunToggle::ReadbackEdgeWrites)) {
+            // resogun: reads too. Everybody's Golf reads 8 bytes beside images it reads back
+            // (the 1024x1 ramp, a 256x256 map) on their first or last page, never their bytes
+            // while a copy is pending: each read waited for the GPU to finish the frame's
+            // submission (8-48 ms, the hitches when a shot reaches the green).
+            // RESOGUN_READBACK_EDGE_READS=0 makes reads wait again.
             readbacks_released += pending_readbacks.ReleaseEdge(address, size,
                 [this](u64 page, u64 bytes) {
                     pending_readbacks.FillSnapshots(ReadGuestBacking); // before the page opens
@@ -218,10 +224,32 @@ bool TextureCache::ResolveReadbacks(VAddr address, u64 size, bool assume_locks,
             waited = !scheduler.IsFree(tick);
             const auto start = diag ? std::chrono::steady_clock::now()
                                     : std::chrono::steady_clock::time_point{};
+            const u64 current_tick = scheduler.CurrentTick();
+            const u64 gpu_tick = scheduler.GetWorkSemaphore()->KnownGpuTick();
             scheduler.Wait(tick);
             if (diag) {
                 wait_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                               std::chrono::steady_clock::now() - start).count();
+                // resogun (RESOGUN_PERF_DIAG): a long wait, and what it waited behind: an
+                // unsubmitted copy (tick == current) or submissions the GPU had not reached.
+                if (wait_ns > 8'000'000) {
+                    const auto image = std::ranges::find_if(readback_images, [&](const auto& r) {
+                        return r.copies && address < r.address + r.Bytes() &&
+                               r.address < address + size;
+                    });
+                    std::printf("Readback wait: %.1f ms, %s at %#llx size %#llx (%s); copy tick "
+                                "%llu, current %llu, GPU done %llu\n",
+                                wait_ns / 1e6, ReadbackSourceName(source),
+                                static_cast<unsigned long long>(address),
+                                static_cast<unsigned long long>(size),
+                                image != readback_images.end()
+                                    ? fmt::format("{}x{} {}", image->width, image->height,
+                                                  vk::to_string(image->format)).c_str()
+                                    : "image not in report",
+                                static_cast<unsigned long long>(tick),
+                                static_cast<unsigned long long>(current_tick),
+                                static_cast<unsigned long long>(gpu_tick));
+                }
             }
             RetireReadbacks();
         }
@@ -390,6 +418,11 @@ void TextureCache::ProcessDownloadImages() {
                                 "on a shared page\n",
                                 static_cast<unsigned long long>(readbacks_neighbors));
                     readbacks_released = readbacks_neighbors = 0;
+                } else if (readbacks_released) {
+                    std::printf("Readback edge pages released: %llu CPU accesses beside a copy "
+                                "went on without waiting\n",
+                                static_cast<unsigned long long>(readbacks_released));
+                    readbacks_released = 0;
                 }
                 if (readbacks_kept_cpu_bytes) {
                     std::printf("Readback CPU writes kept: %llu bytes the CPU wrote on a released "
