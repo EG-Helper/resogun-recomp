@@ -873,12 +873,22 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // 0.5 ms spread, so the guest's frame times wavered; locked, the spread is 0.04 ms and the
     // phase stays within 0.1 ms of the refresh. A display at another rate than the vblank, or
     // a wait that fails or returns at once (minimized), keeps the timer. RESOGUN_VBLANK_TIMER=1
-    // always uses it (measurements).
+    // always uses it (measurements). A display at a whole multiple of the vblank (240 Hz at 60)
+    // ticks on every Nth refresh: on the timer the flips drifted ~0.08 ms/s through its 4.2 ms
+    // refreshes, so once a minute a frame waited a refresh more or less (a judder).
     const bool follow_display_at_start = !EmulatorSettingsImpl::Flag("RESOGUN_VBLANK_TIMER", false) &&
                                     std::getenv("RESOGUN_VBLANK_HZ") == nullptr;
-    bool follow_display = follow_display_at_start && std::abs(ResogunWindowRefreshRate() - vblank_hz) < 0.5;
+    const double display_hz = ResogunWindowRefreshRate();
+    const int refreshes = EmulatorSettingsImpl::DisplayMultiple(display_hz, vblank_hz);
+    bool follow_display = follow_display_at_start && refreshes > 0;
+    if (follow_display && refreshes > 1) {
+        std::printf("VideoOut: vblank on every %d refreshes of the %.2f Hz display\n", refreshes, display_hz);
+    }
     bool on_display = false;
     auto last_tick = std::chrono::steady_clock::now();
+    // Ticks that came over a quarter period late, counted per 240 ticks: a display that does not
+    // keep its rate (variable refresh following our flips) goes back to the timer.
+    int late_ticks = 0, counted_ticks = 0;
 
     while (!token.stop_requested()) {
         if (const int hz = int(EmulatorSettings.GetVblankFrequency()); hz != vblank_hz) {
@@ -894,8 +904,26 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         }
         bool display_tick = follow_display && ResogunSettings::Get().vsync &&
                             ResogunWaitForVblank();
+        // At N refreshes a vblank, the refresh that ends the period (within half a refresh).
+        for (int i = 1; display_tick && i < refreshes &&
+                        std::chrono::steady_clock::now() - last_tick <
+                            vblank_period - vblank_period / (2 * refreshes);
+             ++i) {
+            display_tick = ResogunWaitForVblank();
+        }
         if (display_tick && std::chrono::steady_clock::now() - last_tick < vblank_period / 2) {
             display_tick = false; // no refresh to wait for: the timer keeps the rate
+        }
+        if (display_tick && refreshes > 1) {
+            late_ticks += std::chrono::steady_clock::now() - last_tick > vblank_period * 5 / 4;
+            if (++counted_ticks == 240) {
+                if (late_ticks > 24) {
+                    follow_display = false;
+                    std::printf("VideoOut: %d of 240 vblanks late on the display's refreshes; "
+                                "the timer from here on\n", late_ticks);
+                }
+                late_ticks = counted_ticks = 0;
+            }
         }
         if (!display_tick) {
             if (on_display) {
