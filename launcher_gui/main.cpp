@@ -68,7 +68,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_LOWLAT, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS, ID_DISPLAY_NOTE, ID_GRAPHICS_NOTE,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -2131,6 +2131,7 @@ void load_option_controls() {
     check(ID_HDR, setting_on("hdr", false));
     check(ID_FRAMEGEN, setting_on("frame_generation", false));
     check(ID_POPIN, setting_on("shader_pop_in", false));
+    check(ID_LOWLAT, setting_on("low_latency", false));
     fill_combo(ID_VOLUME, volumes, settings.get("audio_volume", "100"));
     fill_combo(ID_SPEAKERS, speakers, settings.get("audio_channels", "auto"));
     fill_combo(ID_DEADZONE, deadzones, settings.get("pad_deadzone", "0"));
@@ -2183,6 +2184,7 @@ bool option_command(int id, int code) {
     case ID_HDR: toggle("hdr"); break;
     case ID_FRAMEGEN: toggle("frame_generation"); break;
     case ID_POPIN: toggle("shader_pop_in"); break;
+    case ID_LOWLAT: toggle("low_latency"); break;
     case ID_VOLUME: pick("audio_volume", volumes); break;
     case ID_SPEAKERS: pick("audio_channels", speakers); break;
     case ID_DEADZONE: pick("pad_deadzone", deadzones); break;
@@ -2287,11 +2289,14 @@ void create_controls() {
     row(PageDisplay, L"VSync", 254, ID_VSYNC);
     // settings.ini miss_shot_flash: the game's inverted full-screen flash on a missed swing (gpu/shim/resogun_miss_flash.h).
     row(PageDisplay, L"Miss-shot flash", 288, ID_MISSFLASH);
-    add(PageDisplay, L"BUTTON", L"60 FPS mode (the game's frame rate priority, held on in every scene)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 346, 640, 22, ID_SIXTY);
+    // settings.ini low_latency: a finished frame goes to the display at once, not at the next vblank tick (videoout/driver.cpp).
+    add(PageDisplay, L"BUTTON", L"Low latency (each frame reaches the screen about 15 ms sooner, for snappier controls)",
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 316, 640, 22, ID_LOWLAT);
     // settings.ini low_graphics: the preset for weak PCs (gpu/shim/resogun_settings.h LowGraphicsPreset).
-    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 322, 640, 22, ID_LOWGFX);
-    add(PageDisplay, L"STATIC", L"", SS_LEFT, 30, 372, 650, 58, ID_DISPLAY_NOTE);
+    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 339, 640, 22, ID_LOWGFX);
+    add(PageDisplay, L"BUTTON", L"60 FPS mode (the game's frame rate priority, held on in every scene)", BS_AUTOCHECKBOX | WS_TABSTOP,
+        30, 362, 640, 22, ID_SIXTY);
+    add(PageDisplay, L"STATIC", L"", SS_LEFT, 30, 388, 650, 62, ID_DISPLAY_NOTE);
 
     // Graphics
     add(PageGraphics, L"BUTTON", L"Anti-aliasing (SMAA 1x at the render size)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 50, 640, 22, ID_SMAA);
@@ -2777,7 +2782,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.lpfnWndProc = update_proc;
     wc.lpszClassName = L"EverybodysGolfUpdate";
     RegisterClassExW(&wc);
-    RECT r{0, 0, px(700), px(430 + kPageTop + 6)};
+    RECT r{0, 0, px(700), px(450 + kPageTop + 6)};
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     AdjustWindowRect(&r, style, FALSE);
     window = CreateWindowExW(0, L"EverybodysGolfLauncher", kTitle, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
