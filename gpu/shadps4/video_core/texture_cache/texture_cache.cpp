@@ -609,6 +609,35 @@ void TextureCache::SynchronizeAlias(ImageId image_id) {
     }
 }
 
+void TextureCache::SynchronizeRamp(ImageId image_id) {
+    Image& image = slot_images[image_id];
+    if (False(image.flags & ImageFlagBits::RampSibling)) {
+        return;
+    }
+    const auto page = page_table.find(image.info.guest_address >> Traits::PageBits);
+    if (page == nullptr) {
+        return;
+    }
+    const auto is_1d = [](AmdGpu::ImageType type) { return type == AmdGpu::ImageType::Color1D; };
+    for (const ImageId sibling_id : *page) {
+        Image& sibling = slot_images[sibling_id];
+        if (&sibling == &image || sibling.info.guest_address != image.info.guest_address ||
+            sibling.info.guest_size != image.info.guest_size ||
+            sibling.info.size != image.info.size ||
+            is_1d(sibling.info.type) == is_1d(image.info.type) ||
+            False(sibling.flags & ImageFlagBits::GpuModified) ||
+            sibling.alias_generation <= image.alias_generation) {
+            continue;
+        }
+        // The sibling was drawn since this image last had its contents (UpdateImage has just
+        // applied any CPU upload, so it cannot overwrite them).
+        runtime.CopyImage(&sibling, &image);
+        image.alias_generation = sibling.alias_generation;
+        image.flags |= ImageFlagBits::GpuModified;
+        return;
+    }
+}
+
 bool TextureCache::CommitAliasWriter(AliasState& state) {
     if (!state.writer) {
         return true;
@@ -946,23 +975,18 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
             return {ExpandImage(image_info, cache_image_id), -1, -1};
         }
 
-        // resogun: the same one-row memory bound once as a 2D and once as a 1D texture
-        // (Everybody's Golf ramps). A 1D view of a 2D Vulkan image is not valid, so the image is
-        // recreated with the type this binding asks for.
+        // resogun: the same one-row memory bound once as a 2D and once as a 1D image (Everybody's
+        // Golf ramps: drawn as a 1024x1 render target, then sampled as a 1D texture, every frame).
+        // A 1D view of a 2D Vulkan image is not valid, so each type gets an image of its own,
+        // kept side by side; FindImage copies the newer GPU write between them. Recreating the
+        // image on every switch was ~270 times a second in a round, and each recreation moved
+        // registry_generation, which drops FindImage's cached lookups for all images.
         const auto is_1d = [](AmdGpu::ImageType type) { return type == AmdGpu::ImageType::Color1D; };
         if (image_info.guest_size == cache_image.info.guest_size &&
             image_info.size == cache_image.info.size &&
             is_1d(image_info.type) != is_1d(cache_image.info.type) &&
             IsVulkanFormatCompatible(cache_image.info.pixel_format, image_info.pixel_format)) {
-            // The first 8, then every power of two, so a log shows how often this repeats.
-            static std::atomic<u32> logged{};
-            const u32 count = logged.fetch_add(1) + 1;
-            if (count <= 8 || (count & (count - 1)) == 0) {
-                LOG_ERROR(Render_Vulkan, "resogun: {}x{} image at {:#x} recreated as type {} ({} times)",
-                          image_info.size.width, image_info.size.height, image_info.guest_address,
-                          static_cast<int>(image_info.type), count);
-            }
-            return {ExpandImage(image_info, cache_image_id), -1, -1};
+            return {merged_image_id, -1, -1};
         }
 
         const bool pow2_padding_only =
@@ -1209,6 +1233,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         cached.format == info.pixel_format && cached.type == info.type &&
         cached.exact_fmt == exact_fmt && cached.binding == desc.type &&
         cached.needs_native == desc.needs_native && cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
+        False(slot_images[cached.image_id].flags & ImageFlagBits::RampSibling) &&
         !ResogunToggle::Disabled(ResogunToggle::FindImageCache)) {
         Image& image = slot_images[cached.image_id];
         image.tick_accessed_last = scheduler.CurrentTick();
@@ -1227,6 +1252,25 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
                          [&](ImageId image_id, Image& image) { image_ids.push_back(image_id); });
 
     ImageId image_id{};
+
+    // resogun: a one-row ramp kept as a 1D and a 2D image (ResolveOverlap). Both are flagged
+    // RampSibling: every binding of either then reaches SynchronizeRamp (UpdateImage), which
+    // copies the other's newer GPU write. They also skip the lookup cache above.
+    const auto is_1d = [](AmdGpu::ImageType type) { return type == AmdGpu::ImageType::Color1D; };
+    const auto is_sibling = [&](const Image& image) {
+        return image.info.guest_address == info.guest_address &&
+               image.info.guest_size == info.guest_size && image.info.size == info.size &&
+               is_1d(image.info.type) != is_1d(info.type);
+    };
+    ImageId ramp_sibling{};
+    if (info.size.height == 1 && info.size.depth == 1) {
+        for (const ImageId id : image_ids) {
+            if (is_sibling(slot_images[id])) {
+                ramp_sibling = id;
+                slot_images[id].flags |= ImageFlagBits::RampSibling;
+            }
+        }
+    }
 
     // Check for a perfect match first
     for (const auto& cache_id : image_ids) {
@@ -1329,6 +1373,9 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     Image& image = slot_images[image_id];
     image.tick_accessed_last = scheduler.CurrentTick();
     TouchImage(image);
+    if (ramp_sibling && !is_sibling(image)) {
+        image.flags |= ImageFlagBits::RampSibling;
+    }
 
     // resogun diagnostics: RESOGUN_WATCH_IMAGE=<hex address> logs every uncached lookup whose range
     // covers that address: what was asked, what was cached there and which image it got.

@@ -198,7 +198,8 @@ public:
         constexpr u32 Dirty = static_cast<u32>(ImageFlagBits::Dirty);
         constexpr u32 Registered = static_cast<u32>(ImageFlagBits::Registered);
         constexpr u32 Aliased = static_cast<u32>(ImageFlagBits::Aliased);
-        return (flags & (Dirty | Registered | Aliased)) == Registered &&
+        constexpr u32 Ramp = static_cast<u32>(ImageFlagBits::RampSibling);
+        return (flags & (Dirty | Registered | Aliased | Ramp)) == Registered &&
                !has_backing_writes.load(std::memory_order_acquire) &&
                image.track_addr == image.guest_begin && image.track_addr_end == image.guest_end &&
                image.lru_touched_tick == gc_tick;
@@ -216,9 +217,11 @@ public:
                                   .load(std::memory_order_acquire);
             constexpr u32 Dirty = static_cast<u32>(ImageFlagBits::Dirty);
             constexpr u32 Registered = static_cast<u32>(ImageFlagBits::Registered);
-            // Images sharing memory with another take the locked path: SynchronizeAlias.
+            // Images sharing memory with another take the locked path: SynchronizeAlias and
+            // SynchronizeRamp.
             constexpr u32 Aliased = static_cast<u32>(ImageFlagBits::Aliased);
-            if ((flags & (Dirty | Registered | Aliased)) == Registered &&
+            constexpr u32 Ramp = static_cast<u32>(ImageFlagBits::RampSibling);
+            if ((flags & (Dirty | Registered | Aliased | Ramp)) == Registered &&
                 !has_backing_writes.load(std::memory_order_acquire) &&
                 image.track_addr == image.guest_begin && image.track_addr_end == image.guest_end &&
                 image.lru_touched_tick == gc_tick) {
@@ -232,6 +235,7 @@ public:
         TouchImage(image);
         RefreshImage(image);
         SynchronizeAlias(image_id);
+        SynchronizeRamp(image_id);
     }
 
     /// resogun: a GPU write to the image (render target, storage): images sharing its memory
@@ -594,6 +598,8 @@ private:
     template <typename Func>
     void ForEachAlias(const Image& image, Func&& func);
     void SynchronizeAlias(ImageId image_id);
+    /// resogun: copies a newer GPU write of the other image of a 1D/2D ramp pair (FindImage).
+    void SynchronizeRamp(ImageId image_id);
     [[nodiscard]] bool CommitAliasWriter(AliasState& state);
     void CopyAlias(ImageId src_id, ImageId dst_id, const Extent3D& extent);
     void InvalidateAlias(Image& image);
