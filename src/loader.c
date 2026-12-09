@@ -639,7 +639,9 @@ static void prof_report(unsigned seconds) {
     uint32_t used=0;
     for (uint32_t i=0;i<PROF_SLOTS;++i) if (prof_slots[i].count) { prof_slots[used++]=prof_slots[i]; total+=prof_slots[i].count; }
     qsort(prof_slots,used,sizeof(ProfSlot),prof_by_count);
-    for (uint32_t i=0;i<used && i<PROF_TOP;++i) {
+    static uint32_t top=0; /* GOLF_PROFILE_TOP: how many (thread, address) pairs a window lists */
+    if (!top) { const char *e=getenv("GOLF_PROFILE_TOP"); top=e && atoi(e)>0 ? (uint32_t)atoi(e) : PROF_TOP; }
+    for (uint32_t i=0;i<used && i<top;++i) {
         char where[MAX_PATH+64], from[MAX_PATH+64]="";
         describe_address(where,sizeof(where),prof_slots[i].rip);
         if (prof_slots[i].caller) { strcpy(from," < "); describe_address(from+3,sizeof(from)-3,prof_slots[i].caller); }
