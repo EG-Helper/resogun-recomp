@@ -157,6 +157,17 @@ public:
         }
     }
 
+    /// resogun: waits at most `limit` for a deferred build, leaving it to its worker; true when
+    /// the handles exist (or the build failed).
+    bool WaitHandlesFor(std::chrono::nanoseconds limit) const {
+        if (HandlesReady()) {
+            return true;
+        }
+        ResogunStats::WaitTimer timer{ResogunStats::handle_wait_ns};
+        ResogunStats::handle_waits.fetch_add(1, std::memory_order_relaxed);
+        return handle_job.WaitFor(limit) && HandlesReady();
+    }
+
     /// resogun: built under g_resogun_restore_only without a stored binary: no Vulkan pipeline
     /// exists, and the pipeline must not be published.
     bool RestoreMissed() const noexcept {
