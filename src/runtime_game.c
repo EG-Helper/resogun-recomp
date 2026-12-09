@@ -704,6 +704,59 @@ int runtime_game_golf_resolution(unsigned char *image) {
     return 1;
 }
 
+/* Everybody's Golf 1.17: the wind of an online round. Each hole's wind update (0x601120) re-seeds
+ * its xorshift128 (+0x6c..+0x78) when the hole's settings or the date change. In the online modes
+ * (0x2ec48 of [0x2c9a068] from 14 to 25) the seed is the title clock's date ((2017 - year) & 7 << 26,
+ * month << 22, day << 17) and two bits of the settings (0x601276-0x6012db), spread by the MT
+ * initialization from 0x6012e8. On PSN every room had one wind a day; the local title server's date
+ * stays 2018-09-14, so every room had the same wind every day. Patched: 0x6012de jumps to a stub
+ * that makes the two stores it replaces, XORs in a hash of the room the game is in, and goes on
+ * with the imul. Everyone in a room has its id, so they share the wind; out of a room the hash is 0
+ * and the seed is the game's own. GOLF_ROOM_WIND=0 leaves the code alone. */
+static volatile uint32_t *golf_room_wind;
+
+void runtime_game_golf_wind_room(uint64_t room) {
+    if (!golf_room_wind) return;
+    uint64_t z=room;
+    if (z) {   /* splitmix64's finalizer: rooms counted 1, 2, 3 still get unrelated winds */
+        z=(z^z>>30)*0xbf58476d1ce4e5b9ull;
+        z=(z^z>>27)*0x94d049bb133111ebull;
+        z^=z>>31;
+        z=(uint32_t)(z^z>>32);
+        if (!z) z=1;
+    }
+    if (__atomic_exchange_n(golf_room_wind,(uint32_t)z,__ATOMIC_RELEASE)!=(uint32_t)z && z)
+        printf("Wind: room %016llx seeds the wind with %08x\n",(unsigned long long)room,(unsigned)z);
+}
+
+int runtime_game_golf_room_wind(unsigned char *image) {
+    const char *off=getenv("GOLF_ROOM_WIND");
+    if (!clock_foreign || (off && !strcmp(off,"0"))) return 0;
+    static const unsigned char at_de[16]={0x45,0x89,0x44,0x24,0x64, 0x45,0x89,0x44,0x24,0x68,
+                                          0x69,0xc9,0x65,0x89,0x07,0x6c};
+    if (memcmp(image+0x6012de,at_de,sizeof at_de)) {
+        puts("Wind: the seed is not where eboot 1.17 makes it; online rooms keep the date's wind");
+        return 0;
+    }
+    unsigned char *stub=runtime_low_map(4096,PROT_READ|PROT_WRITE|PROT_EXEC), *p=stub;
+    if (!stub) return 0;
+    golf_room_wind=(volatile uint32_t *)(stub+4088);
+    *golf_room_wind=0;
+    memcpy(p,at_de,10); p+=10;                              /* the two stores */
+    const int32_t disp=(int32_t)((stub+4088)-(p+6));
+    *p++=0x33; *p++=0x0d; memcpy(p,&disp,4); p+=4;          /* xor ecx, [rip+disp]: the room's hash */
+    memcpy(p,at_de+10,6); p+=6;                             /* imul ecx, ecx, 0x6c078965 */
+    const uint64_t back=(uint64_t)(uintptr_t)(image+0x6012ee), to=(uint64_t)(uintptr_t)stub;
+    *p++=0xff; *p++=0x25; memset(p,0,4); p+=4;              /* jmp [rip]: back */
+    memcpy(p,&back,8);
+    unsigned char *site=image+0x6012de;
+    site[0]=0xff; site[1]=0x25; memset(site+2,0,4);         /* jmp [rip]: the stub */
+    memcpy(site+6,&to,8);
+    site[14]=0x90; site[15]=0x90;
+    puts("Wind: each online room gets its own wind (GOLF_ROOM_WIND=0 for one wind a day)");
+    return 1;
+}
+
 /* Everybody's Golf 1.17: the collaboration outfits of Japanese tie-ins (Level-5 20th anniversary,
  * Final Fantasy 30th anniversary, Atelier Lydie & Suelle, Famitsu) are in the installed game but
  * no add-on grants them: they came through events, campaign codes and shop windows that are gone.

@@ -69,6 +69,10 @@ int runtime_game_cheats(unsigned char *image);
 int runtime_game_golf_sixty(unsigned char *image);
 int runtime_game_golf_resolution(unsigned char *image);
 int runtime_game_golf_collab(unsigned char *image);
+/* Everybody's Golf 1.17: online rooms each get their own wind (runtime_game.c). At load, like the
+ * patches above. runtime_game_golf_wind_room gives the room the game is in (0: none). */
+int runtime_game_golf_room_wind(unsigned char *image);
+void runtime_game_golf_wind_room(uint64_t room);
 /* The tie-in parts runtime_game_golf_collab grants (savedataIDs). */
 const uint16_t *runtime_game_golf_collab_list(size_t *count);
 /* runtime_collab.c: the shop archive's patched copy for collab_items=earn, in place of `host`. */
