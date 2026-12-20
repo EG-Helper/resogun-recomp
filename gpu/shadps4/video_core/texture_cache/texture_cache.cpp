@@ -1035,6 +1035,23 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
             cache_image.info.resources.levels == 1 && image_info.resources.layers == 1 &&
             cache_image.info.resources.layers == 1;
 
+        // resogun: a render target that is wider or taller than the cached image at its address,
+        // in memory of the same size or less (same pitch, other width). Everybody's Golf draws each
+        // hole's lie and height maps into one block, one hole after another: 262x351 and later
+        // 312x351, both with pitch 512. Taken as a view below, the cached 262-wide image clipped
+        // the draw, columns 262 to 311 stayed empty, and the game judged that strip of Eagle City
+        // hole 8 out of bounds and drew no shot grid there. The request gets an image of its own.
+        if (binding == BindingType::RenderTarget && image_info.resources.levels == 1 &&
+            cache_image.info.resources.levels == 1 &&
+            image_info.guest_size <= cache_image.info.guest_size &&
+            (image_info.size.width > cache_image.info.size.width ||
+             image_info.size.height > cache_image.info.size.height)) {
+            if (safe_to_delete) {
+                FreeImage(cache_image_id);
+            }
+            return {merged_image_id, -1, -1};
+        }
+
         // Size and resources are less than or equal, use image view.
         if (image_info.pixel_format != cache_image.info.pixel_format ||
             image_info.guest_size <= cache_image.info.guest_size || pow2_padding_only) {
