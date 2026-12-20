@@ -1403,7 +1403,9 @@ static void m2_room_publish(const M2LocalSession *session) {
         if (m2_room_status_view.room.id) ++m2_room_status_view.transport_epoch;
         m2_room_status_view.room.id=0;
     }
+    const uint64_t room=m2_room_status_view.room.id;
     pthread_mutex_unlock(&m2_lock);
+    runtime_game_golf_wind_room(room);
 }
 
 static void m2_room_notify(const M2LocalSession *session,uint64_t room,uint16_t event,const void *data) {

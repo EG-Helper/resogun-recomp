@@ -1287,6 +1287,7 @@ int main(int argc, char **argv) {
     if (gpu_enabled) runtime_game_golf_resolution(image); /* settings.ini render_height */
     if (gpu_enabled) runtime_game_golf_cb_order(image); /* issue #6 */
     if (gpu_enabled) runtime_game_golf_collab(image); /* settings.ini collab_items */
+    if (gpu_enabled) runtime_game_golf_room_wind(image); /* each online room its own wind */
     runtime_set_report_hook(loader_report_hook);
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
