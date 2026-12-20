@@ -322,6 +322,10 @@ add_executable(permutation-alias-test EXCLUDE_FROM_ALL ../tests/test_permutation
 target_compile_options(permutation-alias-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_include_directories(permutation-alias-test PRIVATE shadps4)
 add_executable(aspect-test EXCLUDE_FROM_ALL ../tests/test_aspect.cpp)
+# shim/core/libraries/kernel/threads.h: AvPlayer's joins and stops of one thread from several.
+add_executable(hle-thread-test EXCLUDE_FROM_ALL ../tests/test_hle_thread.cpp)
+target_compile_options(hle-thread-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(hle-thread-test PRIVATE shim shadps4)
 # launcher_gui/update_logic.h: version order, the .sha256 check and the release JSON of the updater.
 add_executable(launcher-update-test EXCLUDE_FROM_ALL ../tests/test_launcher_update.cpp)
 set_target_properties(launcher-update-test PROPERTIES CXX_STANDARD 20)
