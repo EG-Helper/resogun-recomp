@@ -806,6 +806,8 @@ int runtime_game_golf_cb_order(unsigned char *image) {
     if (!golf_rebind_stub(image,0xfb8c59,first,1)) return 0;
     if (!golf_rebind_stub(image,0xfb90a9,second,4)) return 0;
     puts("Constant buffer order: the frame render binds this frame's constant block and buffers (issue #6 fix; RESOGUN_GOLF_CB_ORDER=0 turns it off)");
+    return 1;
+}
 
 /* Everybody's Golf 1.17: the wind of an online round. Each hole's wind update (0x601120) re-seeds
  * its xorshift128 (+0x6c..+0x78) when the hole's settings or the date change. In the online modes
