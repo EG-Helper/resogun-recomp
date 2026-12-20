@@ -68,6 +68,7 @@ int runtime_game_cheats(unsigned char *image);
  * eboot is not 1.17. */
 int runtime_game_golf_sixty(unsigned char *image);
 int runtime_game_golf_resolution(unsigned char *image);
+int runtime_game_golf_cb_order(unsigned char *image);
 int runtime_game_golf_collab(unsigned char *image);
 /* The tie-in parts runtime_game_golf_collab grants (savedataIDs). */
 const uint16_t *runtime_game_golf_collab_list(size_t *count);
