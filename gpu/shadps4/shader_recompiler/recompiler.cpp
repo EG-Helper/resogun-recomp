@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
+#include <vector>
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <mutex>
@@ -188,6 +193,94 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     Shader::IR::DumpProgram(program, info);
 
     return program;
+}
+
+namespace {
+std::shared_mutex known_strides_mutex;
+std::unordered_map<u64, std::vector<u32>> known_strides;
+std::unordered_map<u64, std::array<PsColorBuffer, MaxColorBuffers>> known_targets;
+} // namespace
+
+void SetKnownStrides(u64 program_hash, std::vector<u32> strides) {
+    std::unique_lock lock{known_strides_mutex};
+    known_strides.try_emplace(program_hash, std::move(strides));
+}
+
+bool HasKnownStrides(u64 program_hash) {
+    std::shared_lock lock{known_strides_mutex};
+    return known_strides.contains(program_hash);
+}
+
+void SetKnownTargets(u64 program_hash, const HwFragmentRuntimeInfo& fs) {
+    if (!fs.dual_source_blending) {
+        std::unique_lock lock{known_strides_mutex};
+        known_targets.try_emplace(program_hash, fs.color_buffers);
+    }
+}
+
+void FillUnboundTargets(u64 program_hash, HwFragmentRuntimeInfo& fs) {
+    if (fs.dual_source_blending) {
+        return;
+    }
+    std::shared_lock lock{known_strides_mutex};
+    const auto it = known_targets.find(program_hash);
+    if (it == known_targets.end()) {
+        return;
+    }
+    for (size_t i = 0; i < fs.color_buffers.size(); ++i) {
+        if (fs.color_buffers[i] == PsColorBuffer{}) {
+            fs.color_buffers[i] = it->second[i];
+        }
+    }
+}
+
+void NormalizeTargets(HwFragmentRuntimeInfo& fs, const Profile& profile) {
+    if (profile.needs_unorm_fixup) {
+        return; // the translation then depends on 8-bit formats
+    }
+    for (auto& target : fs.color_buffers) {
+        if (target == PsColorBuffer{}) {
+            continue;
+        }
+        target.data_format = AmdGpu::DataFormat::Format8_8_8_8;
+        if (!AmdGpu::IsInteger(target.num_format)) {
+            target.num_format = AmdGpu::NumberFormat::Unorm;
+        }
+        // Channels the format lacks are written as they are (CompMapping::Map).
+        for (u32 i = 0; i < 4; ++i) {
+            target.swizzle.array[i] =
+                AmdGpu::CompSwizzle(u32(AmdGpu::CompSwizzle::Red) + target.swizzle.Map(i));
+        }
+    }
+}
+
+bool AgreeOnStrides(const Info& info) {
+    if (!HasKnownStrides(info.pgm_hash)) {
+        std::vector<u32> strides;
+        for (const auto& buffer : info.buffers) {
+            strides.push_back(buffer.known_stride);
+        }
+        if (std::ranges::any_of(strides, [](u32 stride) { return stride != 0; })) {
+            SetKnownStrides(info.pgm_hash, std::move(strides));
+        }
+        return true;
+    }
+    for (size_t i = 0; i < info.buffers.size(); ++i) {
+        const auto& buffer = info.buffers[i];
+        // As in ResourcePatchingPass.
+        if (!buffer.IsSpecial() && !buffer.is_formatted && !buffer.is_written &&
+            buffer.known_stride != KnownStride(info.pgm_hash, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+u32 KnownStride(u64 program_hash, size_t buffer_index) {
+    std::shared_lock lock{known_strides_mutex};
+    const auto it = known_strides.find(program_hash);
+    return it != known_strides.end() && buffer_index < it->second.size() ? it->second[buffer_index]
+                                                                          : 0;
 }
 
 } // namespace Shader

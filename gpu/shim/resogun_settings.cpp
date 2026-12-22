@@ -120,6 +120,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.miss_shot_flash = ResogunMissFlash::ParseMissShotFlash(value);
     } else if (key == "shader_pop_in") {
         v.shader_pop_in = Truthy(value);
+    } else if (key == "prepare_shaders") {
+        v.prepare_shaders = Truthy(value);
     } else if (key == "title_back_exits") {
         v.title_back_exits = Truthy(value);
     } else if (key == "sharpening") {
@@ -309,6 +311,7 @@ void Load() {
         {"RESOGUN_TITLE_BACK_EXITS", "title_back_exits"},
         {"RESOGUN_MISS_SHOT_FLASH", "miss_shot_flash"},
         {"RESOGUN_SHADER_POP_IN", "shader_pop_in"},
+        {"RESOGUN_PREPARE_SHADERS", "prepare_shaders"},
         {"RESOGUN_FRAME_RATE_PRIORITY", "frame_rate_priority"},
         {"RESOGUN_COLLAB_ITEMS", "collab_items"}, {"RESOGUN_LANGUAGE", "language"},
         {"RESOGUN_RENDER_HEIGHT", "render_height"},
@@ -416,6 +419,10 @@ extern "C" int resogun_miss_shot_flash(void) {
 
 extern "C" int resogun_shader_pop_in(void) {
     return ResogunSettings::Get().shader_pop_in.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+extern "C" int resogun_prepare_shaders(void) {
+    return ResogunSettings::Get().prepare_shaders.load(std::memory_order_relaxed) ? 1 : 0;
 }
 
 extern "C" int resogun_title_back_exits(void) {

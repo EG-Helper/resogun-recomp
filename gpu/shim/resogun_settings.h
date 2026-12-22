@@ -221,6 +221,9 @@ struct Values {
     /// Objects whose pipeline is still being built on a first visit are drawn a few frames late
     /// instead of the game pausing for it (Rasterizer, WaitDeferredPipeline). Off by default.
     std::atomic<bool> shader_pop_in{false};
+    /// Builds the shaders of the whole game once, before the first start, instead of pausing for
+    /// each at its first draw (PipelineCache::PrepareShaders). On by default; read at start.
+    std::atomic<bool> prepare_shaders{true};
     /// The game's frame rate: 30, 60, 90, 120, 144 or 180 (ResogunGraphics::FrameRates). The PS4 vblank
     /// (videoout driver) and the engine's target frame rate (src/runtime_game.c, at each flip)
     /// follow it, so the game speed stays the same; the Display Settings panel changes it live.

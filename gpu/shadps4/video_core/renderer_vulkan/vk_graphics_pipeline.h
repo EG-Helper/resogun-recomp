@@ -13,6 +13,7 @@
 #include "video_core/amdgpu/regs_depth.h"
 #include "video_core/amdgpu/regs_primitive.h"
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -92,8 +93,29 @@ public:
     /// The active instance, or null when pipeline libraries are off.
     static GraphicsPipelineLibraries* Get() noexcept;
 
+    /// Whether an optimized pipeline is built behind each one joined from parts.
+    bool Optimizes() const;
+
     /// Drops queued optimizations and joins the optimizer threads (before pipelines go).
     void StopOptimizer();
+
+    enum class Prebuilt { Failed, Built, Already, NotStored };
+    /// Builds the fragment library a translated shader will need, before a draw asks for it. `info`
+    /// and `runtime` are the translation's, `spirv` its result. Any thread.
+    Prebuilt PrebuildFragment(const Shader::Info& info, const Shader::RuntimeInfo& runtime,
+                              std::span<const u32> spirv, vk::PipelineCache cache);
+
+    /// The same for the vertex shader of a pipeline without a geometry shader.
+    Prebuilt PrebuildVertex(const Shader::Info& info, std::span<const u32> spirv,
+                            vk::PipelineCache cache);
+
+    /// Keeps the libraries built before play in `directory` as driver binaries and restores each at
+    /// the first draw that needs it. False when the driver has no pipeline binaries: they then stay
+    /// loaded.
+    bool UseStore(const std::filesystem::path& directory);
+    std::atomic<u64> stored_bytes{}; ///< written before play
+    /// After a complete preparation: removes what it did not need. Returns the number of files.
+    u32 CleanStore();
 
     /// Prints the part, link and optimization counts and times since the last call.
     static void Report();

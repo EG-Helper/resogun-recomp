@@ -9,12 +9,17 @@
 #include <vector>
 #include <optional>
 #include <span>
+#include <string>
+#include <unordered_set>
 
 #include "shader_recompiler/frontend/fetch_shader.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
 namespace Vulkan {
+
+/// resogun: changes when saved translations of earlier versions no longer count.
+u32 SavedShaderVersion();
 
 namespace PipelineBinaryCache {
 using Key = std::vector<u8>;
@@ -56,7 +61,29 @@ void Touch(const std::filesystem::path& file);
 /// pipeline file that names it. Files used in the last hour stay. {files removed, bytes freed}.
 std::pair<u64, u64> Prune(const std::filesystem::path& directory, const Key& global, u64 budget,
                           const std::function<bool()>& stop = {});
+/// Removes the pipeline files not in `names` (named by 32 digits), the shared binaries that only
+/// they used, and unfinished files. Nothing may write there meanwhile. Returns how many.
+u32 KeepOnly(const std::filesystem::path& directory, const std::unordered_set<std::string>& names);
 } // namespace PipelineBinaryCache
+
+/// resogun: a pipeline library saved as the driver's binaries, one file per library, for the parts
+/// built before play (GraphicsPipelineLibraries::PrebuildFragment). `id` names the library's
+/// content; files of another driver (global key) are ignored. Build compiles with capture on and
+/// writes the file; Restore makes the library from it, or returns no pipeline.
+vk::ResultValue<vk::UniquePipeline> BuildStoredLibrary(vk::Device device,
+                                                       const vk::GraphicsPipelineCreateInfo& info,
+                                                       const vk::PipelineBinaryKeyKHR& global_key,
+                                                       const std::filesystem::path& file,
+                                                       const PipelineBinaryCache::Key& id,
+                                                       size_t* stored_bytes);
+/// Whether the file and the shared binaries it names are there and undamaged.
+bool IsStoredLibraryIntact(const vk::PipelineBinaryKeyKHR& global_key,
+                           const std::filesystem::path& file, const PipelineBinaryCache::Key& id);
+vk::UniquePipeline RestoreStoredLibrary(vk::Device device,
+                                        const vk::GraphicsPipelineCreateInfo& info,
+                                        const vk::PipelineBinaryKeyKHR& global_key,
+                                        const std::filesystem::path& file,
+                                        const PipelineBinaryCache::Key& id);
 
 /// resogun: with `restore_only`, only a stored binary is used: without one the result is
 /// ePipelineCompileRequired and no pipeline (no compile, nothing counted).
@@ -78,7 +105,8 @@ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
                           GraphicsPipeline::SerializationSupport& sdata);
 void RegisterShaderMeta(const Shader::Info& info,
                         const std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
-                        const Shader::StageSpecialization& spec, size_t perm_hash, size_t perm_idx);
+                        const Shader::StageSpecialization& spec, size_t perm_hash, size_t perm_idx,
+                        u64 content = 0);
 void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx);
 
 } // namespace Vulkan

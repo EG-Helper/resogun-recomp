@@ -95,6 +95,11 @@ constexpr ImVec4 Accent = Rgb(0x3d, 0x7c, 0xd9), AccentDeep = Rgb(0x1c, 0x33, 0x
 
 std::atomic<bool> loading{false};
 std::atomic<u32> loading_done{0}, loading_total{0};
+std::atomic<bool> preparing{false}, preparing_stop{false};
+std::atomic<float> preparing_done{0};
+std::atomic<double> preparing_left{-1};
+std::mutex preparing_mutex;
+std::function<void()> preparing_closed;
 std::atomic<u32> background_done{0}, background_total{0};
 std::atomic<u32> prefetch_done{0}, prefetch_total{0};
 std::atomic<s64> prefetch_until{0}; // "ready" stays this long after the last program
@@ -985,12 +990,37 @@ void LoadingScreen() {
                                    viewport->WorkPos.y + viewport->WorkSize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x * 0.4f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.0f);
+    ImGui::SetNextWindowBgAlpha(preparing ? 0.8f : 0.0f); // text to read, over the start-up picture
     ImGui::Begin("##loading", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
     const u32 done = loading_done, total = loading_total;
     ImGui::SetWindowFontScale(1.6f);
+    if (preparing) {
+        const float part = std::clamp(preparing_done.load(), 0.0f, 1.0f);
+        const double left = preparing_left;
+        ImGui::TextUnformatted("Preparing shaders for smooth play");
+        ImGui::SetWindowFontScale(1.0f);
+        char text[96];
+        if (left < -1) {
+            std::snprintf(text, sizeof(text), "Looking through the game's files, %.0f%%", part * 100);
+        } else if (left < 0) {
+            std::snprintf(text, sizeof(text), "%.0f%%", part * 100);
+        } else if (left < 55) {
+            std::snprintf(text, sizeof(text), "%.0f%%, less than a minute left", part * 100);
+        } else {
+            const int minutes = int(left / 60 + 0.9);
+            std::snprintf(text, sizeof(text), "%.0f%%, about %d minute%s left", part * 100, minutes,
+                          minutes == 1 ? "" : "s");
+        }
+        ImGui::ProgressBar(part, ImVec2(-1.0f, 0.0f), text);
+        ImGui::TextWrapped("This is only needed once, and again after a graphics driver update.");
+        ImGui::TextWrapped("%s", preparing_stop ? "Starting the game..."
+                                                : "Press Esc or Circle (B) to play now. The rest is then "
+                                                  "prepared at the next start.");
+        ImGui::End();
+        return;
+    }
     ImGui::TextUnformatted(total ? "Loading shader cache..." : "Preparing graphics...");
     ImGui::SetWindowFontScale(1.0f);
     if (total) {
@@ -1325,6 +1355,21 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
 }
 
 bool HandleEvent(const SDL_Event& event) {
+    if (preparing) {
+        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            std::scoped_lock lock{preparing_mutex};
+            if (preparing_closed) {
+                preparing_closed();
+            }
+            return false; // the window closes as always
+        }
+        if ((event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) ||
+            (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+             event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)) {
+            preparing_stop = true;
+            return true;
+        }
+    }
     std::scoped_lock lock{imgui_mutex};
     if (!initialized) {
         return false;
@@ -1447,6 +1492,26 @@ void NoteShaderCompiles(u32 pending, u32 started, u32 waits) {
     compile_waits += waits;
     compile_pending = pending;
     compile_until = now + 2000;
+}
+
+void SetPreparing(bool active, float done, double seconds_left) {
+    preparing_done = done;
+    preparing_left = seconds_left;
+    preparing = active;
+    loading_total = 0;
+    loading = active;
+    if (!active) {
+        OnPreparingClosed({});
+    }
+}
+
+bool PreparingStopAsked() {
+    return preparing_stop;
+}
+
+void OnPreparingClosed(std::function<void()> callback) {
+    std::scoped_lock lock{preparing_mutex};
+    preparing_closed = std::move(callback);
 }
 
 void SetLoading(bool active, u32 done, u32 total) {

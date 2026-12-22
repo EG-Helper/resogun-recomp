@@ -35,6 +35,7 @@
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
@@ -657,6 +658,21 @@ void VideoOutDriver::Flip(const Request& req) {
                         static_cast<unsigned long long>(ResogunStats::handle_skips.exchange(0)));
             presenter->GetRasterizer().GetPipelineCache().ReportCompilerStats();
             Vulkan::WaitDiagnostics::Report();
+            // resogun: RESOGUN_BUILD_LOG=1: every frame over 25 ms (the Stall lines stop at 10).
+            if (Vulkan::BuildLogEnabled()) {
+                std::string slow;
+                double total = 0;
+                for (const double ms : intervals) {
+                    total += ms;
+                    if (ms > 25.0) {
+                        char text[24];
+                        std::snprintf(text, sizeof(text), " %.1f", ms);
+                        slow += text;
+                    }
+                }
+                StatsPrintf(stdout, "Slow frames: at %.2f s, %zu frames in %.1f ms:%s\n",
+                            Vulkan::BuildLogSeconds(), intervals.size(), total, slow.c_str());
+            }
             // Frame pacing: spread of the guest flip intervals (judder that the mean hides).
             if (intervals.size() > 2) {
                 std::vector<double> sorted = intervals;

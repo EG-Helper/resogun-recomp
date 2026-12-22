@@ -1727,10 +1727,13 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             }
             set_writes.resize(set_writes.size() + stage->buffers.size() + stage->images.size() +
                               stage->samplers.size());
+            const auto start = stage->StageStart(binding);
+            binding = start;
             stage->PushUd(binding, push_data);
             const PreparedStage* prepared = FindPreparedStage(*stage);
             BindBuffers(*stage, prepared, binding, push_data, set_write_index);
             BindTextures(*stage, prepared, binding, set_write_index, needs_barrier);
+            binding = Shader::Info::StageEnd(start, binding);
             uses_dma |= stage->uses_dma;
         }
     } else {
@@ -1756,6 +1759,8 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             const u32 num_descriptors =
                 num_buffers + static_cast<u32>(stage->images.size() + stage->samplers.size());
             set_writes.resize(set_writes.size() + num_descriptors);
+            const auto start = stage->StageStart(binding);
+            binding = start;
             stage->PushUd(binding, push_data);
             const PreparedStage* prepared = FindPreparedStage(*stage);
             buffer_stages[task.count] = {stage, prepared, binding, set_write_index};
@@ -1767,6 +1772,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
             ++task.count;
             binding.buffer += num_buffers;
             binding.unified += num_descriptors;
+            binding = Shader::Info::StageEnd(start, binding);
             set_write_index += num_descriptors;
             uses_dma |= stage->uses_dma;
         }
@@ -2221,7 +2227,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                      constant_ring->Data(ring->offset), ring->size);
             }
             if (!desc.IsSpecial()) {
-                push_data.AddOffset(binding.buffer, 0);
+                push_data.AddOffset(
+                    binding.buffer, 0,
+                    desc.known_stride != 0 &&
+                        (prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage))
+                                .stride == 0);
             }
             buffer_infos.emplace_back(constant_ring->Handle(), ring->offset, ring->size);
             if (camera_watch && !draw_camera.valid && stage.sw_stage == Shader::SwStage::Vertex) {
@@ -2304,7 +2314,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                     LOG_WARNING(Render_Vulkan, "Buffer binding in shader {:#x} isn't dword aligned",
                                 stage.pgm_hash);
                 }
-                push_data.AddOffset(binding.buffer, adjust);
+                push_data.AddOffset(binding.buffer, adjust,
+                                    desc.known_stride != 0 && vsharp.stride == 0);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
                 if (camera_watch && !draw_camera.valid && !desc.is_written &&
                     stage.sw_stage == Shader::SwStage::Vertex &&
@@ -3178,6 +3189,7 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
     dynamic_state.CommitWith(instance.IsDepthBoundsSupported(),
                              instance.IsDynamicColorWriteMaskSupported(),
                              instance.IsAttachmentFeedbackLoopLayoutSupported(),
+                             instance.IsDynamicDepthClipUsed(),
                              [&](auto&& command) { scheduler.Record(std::move(command)); });
 }
 
@@ -3465,6 +3477,7 @@ void Rasterizer::UpdateRasterizationState() const {
     const auto& regs = Regs();
     auto& dynamic_state = scheduler.GetDynamicState();
     dynamic_state.SetLineWidth(regs.line_control.Width());
+    dynamic_state.SetDepthClipEnabled(regs.clipper_control.ZclipEnable());
 }
 
 void Rasterizer::UpdateColorBlendingState(const GraphicsPipeline* pipeline) const {
