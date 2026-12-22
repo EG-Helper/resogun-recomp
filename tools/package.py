@@ -65,14 +65,20 @@ Windows, with the launcher
      if it is separate, and any DLC folders, then press Set up game files.
      This takes a few seconds and only reads your dump.
   3. Press Play.
-The first visit to each course builds its shaders, which takes about a
-minute of stutter; later visits load from the shader cache.
+Before the first start the game prepares its shaders from your own game
+files, behind a progress bar. This takes some minutes, once, and play is then
+smooth from the first hole. Esc or Circle (B) starts the game at once and
+leaves the rest for the next start. A graphics driver update brings the bar
+back. With a graphics driver that cannot do this, the game pauses for a moment
+whenever something new is drawn for the first time.
 
 Options
   Display: window mode and size, monitor, console mode (PS4 Pro or PS4),
-  render resolution, VSync and 60 FPS mode (needs PS4 Pro mode).
+  render resolution, VSync, 60 FPS mode (needs PS4 Pro mode), Low latency
+  for snappier controls, and Low graphics for weak PCs.
   Graphics: anti-aliasing, sharpening and its strength, anisotropic
-  filtering, high-res texture detail, HDR and NVIDIA frame generation.
+  filtering, high-res texture detail, HDR, NVIDIA frame generation and
+  preparing shaders before the first start.
   Sound & controls: master volume, speakers, stick dead zone and outer
   zone, trigger press point, rumble, Cross/Circle swap, intro logos and
   the title screen's Back button. Keyboard keys are set in settings.ini.
@@ -84,6 +90,7 @@ Playing online
   One player hosts. The others join with the invite code the host sends
   them, and all game traffic passes through the host's PC, so only the
   host needs an open port; the launcher asks the router to open it.
+  Everyone needs the same release of this port.
   1. Host: on the Online tab, press Host a game, then press Copy and
      send the invite code to your friends.
   2. Friends: on the Online tab, paste the code into Join. On the same
