@@ -38,7 +38,9 @@ namespace {
 // the machine, so a small GPU or PC is not left short for the game's own data: the upload ring is
 // 1/16 of RAM and the detile ring 1/6 of the GPU memory budget, each at most 1 GiB, in whole
 // blocks (16 GB RAM and an 8 GB card give 1 GiB each; 8 GB RAM gives 448 MiB, a 4 GB card
-// 576 MiB). A burst larger than the rings adds 64 MiB blocks, released after 30 s idle.
+// 576 MiB). Where little memory is free at startup the upload ring is smaller, down to 256 MiB: the
+// game takes about 6 GB more, and once Windows starts to swap, menus and loads froze for up to 11 s,
+// far worse than making blocks during a burst. A burst larger than the rings adds 64 MiB blocks, released after 30 s idle.
 // RESOGUN_STAGING_KEEP_MB and RESOGUN_STAGING_DEVICE_MB set them in MiB; 0, or a share under one
 // block, gives the previous on-demand 16 MiB blocks for that ring.
 constexpr u64 RING_IDLE_FRAMES = 3000;
@@ -58,6 +60,37 @@ u64 SystemMemoryBytes() {
     const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
     return pages > 0 && page > 0 ? u64(pages) * u64(page) : 0;
 #endif
+}
+
+/// Memory that programs can still take without swapping; the largest number when unknown.
+u64 FreeMemoryBytes() {
+#ifdef _WIN32
+    MEMORYSTATUSEX status{.dwLength = sizeof(status)};
+    if (GlobalMemoryStatusEx(&status)) {
+        return status.ullAvailPhys;
+    }
+#else
+    if (std::FILE* const file = std::fopen("/proc/meminfo", "r")) {
+        char line[128];
+        unsigned long long kib = 0;
+        bool found = false;
+        while (!found && std::fgets(line, sizeof(line), file)) {
+            found = std::sscanf(line, "MemAvailable: %llu kB", &kib) == 1;
+        }
+        std::fclose(file);
+        if (found) {
+            return kib << 10;
+        }
+    }
+#endif
+    return ~u64{0};
+}
+
+/// The upload ring's share of the machine's memory.
+u64 UploadShare(u64 total, u64 free) {
+    constexpr u64 GameNeeds = 6144_MB, Least = 256_MB;
+    const u64 spare = free > GameNeeds ? free - GameNeeds : 0;
+    return (std::min)(total / 16, (std::max)(spare / 4, Least));
 }
 
 /// Blocks of LARGE_BLOCK_SIZE for a ring: the variable's MiB if set, else the machine's share.
@@ -96,7 +129,9 @@ StagingBufferPool::StagingBufferPool(const Instance& instance_, Scheduler& sched
     };
 
     Ring& upload = rings[u32(MemoryType::HostUncached)];
-    const u64 upload_blocks = ReserveBlocks("RESOGUN_STAGING_KEEP_MB", SystemMemoryBytes() / 16);
+    const u64 free_memory = FreeMemoryBytes();
+    const u64 upload_blocks =
+        ReserveBlocks("RESOGUN_STAGING_KEEP_MB", UploadShare(SystemMemoryBytes(), free_memory));
     const u64 device_blocks =
         ReserveBlocks("RESOGUN_STAGING_DEVICE_MB", instance.GetTotalMemoryBudget() / 6);
     std::printf("Staging: %llu MiB upload ring, %llu MiB detile ring reserved\n",
