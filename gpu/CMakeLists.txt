@@ -354,6 +354,19 @@ if (WIN32)
 endif()
 target_include_directories(lane-pass-test PRIVATE shadps4 shim)
 target_link_libraries(lane-pass-test PRIVATE resogun_gpu)
+add_executable(command-buffers-test EXCLUDE_FROM_ALL ../tests/test_command_buffers.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_compile_options(command-buffers-test PRIVATE -Wno-deprecated-declarations)
+target_include_directories(command-buffers-test PRIVATE shadps4 shim)
+target_link_libraries(command-buffers-test PRIVATE resogun_gpu)
+if (WIN32)
+    target_sources(command-buffers-test PRIVATE ../src/compat_win.c)
+    target_compile_definitions(command-buffers-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN sigjmp_buf=resogun_jmp_buf)
+    target_compile_options(command-buffers-test PRIVATE
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/../src/compat_win.h
+        $<$<COMPILE_LANGUAGE:CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/shim/resogun_win_compat.h>)
+    target_link_libraries(command-buffers-test PRIVATE onecore)
+endif()
 add_executable(frame-capture-test EXCLUDE_FROM_ALL ../tests/test_frame_capture.cpp
     shadps4/video_core/renderer_vulkan/vk_frame_capture.cpp)
 target_compile_options(frame-capture-test PRIVATE -UNDEBUG)
