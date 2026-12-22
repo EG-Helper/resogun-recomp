@@ -588,6 +588,15 @@ static int m2_peer_roster_live(void) {
             (now.tv_sec==m2_peer_roster.expires.tv_sec && now.tv_nsec<m2_peer_roster.expires.tv_nsec));
 }
 
+/* The players in the online lobby (an open course, a room's lobby) this player is in, itself included; 0
+ * offline and in the menus. */
+int runtime_golf_players(void) {
+    pthread_mutex_lock(&m2_lock);
+    const int players=m2_ctx && m2_peer_roster_live() ? m2_peer_roster.roster.count : 0;
+    pthread_mutex_unlock(&m2_lock);
+    return players;
+}
+
 static int32_t golf_signal_check_context(int32_t context) {
     if (!golf_signaling_up) return (int32_t)GOLF_SIGNAL_NOT_INITIALIZED;
     if (!golf_signaling_context || context!=1) return (int32_t)GOLF_SIGNAL_CONTEXT_NOT_FOUND;

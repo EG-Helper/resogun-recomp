@@ -122,6 +122,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.shader_pop_in = Truthy(value);
     } else if (key == "prepare_shaders") {
         v.prepare_shaders = Truthy(value);
+    } else if (key == "logging") {
+        // The launcher's, read before the game starts (src/launcher.c logging_on).
     } else if (key == "title_back_exits") {
         v.title_back_exits = Truthy(value);
     } else if (key == "sharpening") {

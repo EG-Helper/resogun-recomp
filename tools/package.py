@@ -73,6 +73,9 @@ back. With a graphics driver that cannot do this, the game pauses for a moment
 whenever something new is drawn for the first time.
 
 Options
+  Play: language, checking for updates and Keep logs. Every log line has its
+  date and time, and the last few logs stay. With Keep logs off, a log is
+  kept only after a crash or an error.
   Display: window mode and size, monitor, console mode (PS4 Pro or PS4),
   render resolution, VSync, 60 FPS mode (needs PS4 Pro mode), Low latency
   for snappier controls, and Low graphics for weak PCs.
@@ -108,8 +111,9 @@ Updates
   (saves, settings, logs and the prepared game) as it is.
 
 The launcher keeps all its files in data\\ next to it: settings and saves in
-data\\save, logs in data\\logs, the prepared game in data\\game. Nothing goes
-to AppData or the registry. Deleting the folder removes everything.
+data\\save, the game's logs in data\\log, the launcher's and the server's in
+data\\logs, the prepared game in data\\game. Nothing goes to AppData or the
+registry. Deleting the folder removes everything.
 
 Command line
   {exe} --game "path to dump" --prepare-only

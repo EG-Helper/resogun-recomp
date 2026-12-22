@@ -31,6 +31,10 @@ const char* runtime_current_thread_name() { return "host"; }
 void runtime_report() {}
 int runtime_memory_is_mapped(uintptr_t, uint64_t) { return 0; }
 void runtime_game_frame_rate() {}
+uint64_t runtime_press_now() { return 0; }
+unsigned runtime_press_submit(uint64_t) { return 0; }
+int runtime_press_shown(unsigned, uint64_t, int, char*, size_t) { return 0; }
+int runtime_golf_players() { return 0; }
 int runtime_game_golf_set_render_height(int) { return 0; }
 int runtime_game_golf_render_height_limit() { return 0; }
 void runtime_pad_title_movie(int) {}

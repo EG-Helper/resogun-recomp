@@ -176,6 +176,8 @@ uintptr_t runtime_np_resolve(const char *name);
 void runtime_golf_set_title(const char *title_id);
 int runtime_golf_local_account(void);
 uint16_t runtime_golf_peer_socket_port(int32_t id);
+/* The players in this player's online lobby, itself included; 0 offline. */
+int runtime_golf_players(void);
 enum { GOLF_LOBBY_REQUEST_BYTES=36, GOLF_LOBBY_RESPONSE_BYTES=920 };
 int runtime_golf_lobby_exchange(const uint8_t *request,uint8_t *response,size_t *length);
 /* Up to 64 packets each way (GOLF_RUDP_BATCH; server/lobby_registry.py PACKETS_PER_EXCHANGE): 36 + 64 * 16
@@ -216,6 +218,12 @@ uintptr_t runtime_audio_resolve(const char *name);
 void runtime_audio_report(void);
 uintptr_t runtime_pad_resolve(const char *name);
 void runtime_pad_report(void);
+/* From a press of Cross to its picture on the display, for the log (runtime_press.c). */
+uint64_t runtime_press_now(void);
+void runtime_press_down(uint64_t us);
+void runtime_press_read(int held, uint64_t us);
+unsigned runtime_press_submit(uint64_t us);
+int runtime_press_shown(unsigned id, uint64_t us, int players, char *line, size_t size);
 /* resogun --gamepad: prints one "Gamepad:" line for the first pad found (returns 1) or none (0). */
 int runtime_pad_describe(void);
 uintptr_t runtime_rtc_resolve(const char *name);

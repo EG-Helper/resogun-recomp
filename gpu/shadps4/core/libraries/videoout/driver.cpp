@@ -38,6 +38,11 @@
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 
+// resogun: src/runtime_press.c, src/runtime_golf.c
+extern "C" uint64_t runtime_press_now(void);
+extern "C" int runtime_press_shown(unsigned id, uint64_t us, int players, char* line, size_t size);
+extern "C" int runtime_golf_players(void);
+
 extern std::unique_ptr<Vulkan::Presenter> presenter;
 extern std::unique_ptr<AmdGpu::Liverpool> liverpool;
 
@@ -105,6 +110,15 @@ static void StatsPrintf(FILE* file, const char* format, ...) {
         queue.emplace_back(file, std::move(text));
     }
     queue_cv.notify_one();
+}
+
+// resogun: after each of the game's pictures went to the display: the log line of a button press it
+// answers (src/runtime_press.c), with the setting that changes that time most.
+static void PressShown(u32 press) {
+    char line[320];
+    if (runtime_press_shown(press, runtime_press_now(), press ? runtime_golf_players() : 0, line, sizeof(line))) {
+        StatsPrintf(stdout, "%s; Low latency %s\n", line, ResogunSettings::Get().low_latency ? "on" : "off");
+    }
 }
 
 constexpr static bool Is32BppPixelFormat(PixelFormat format) {
@@ -372,9 +386,10 @@ void VideoOutDriver::Flip(const Request& req) {
     g_resogun_flips_shown.fetch_add(1, std::memory_order_relaxed);
     // Update HDR status before presenting, then present the frame (resogun: on the swap thread).
     if (!req.presented) {
-        RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr] {
+        RunPresenter([this, frame = req.frame, hdr = req.port->is_hdr, press = req.press] {
             presenter->SetHDR(hdr);
             presenter->Present(frame);
+            PressShown(press);
         });
     }
     Vulkan::FrameCapture::OnFlip(req.index >= 0 ? req.port->buffer_slots[req.index].address_left
@@ -781,7 +796,7 @@ void VideoOutDriver::DrawLastFrame() {
 }
 
 bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
-                                bool is_eop /*= false*/) {
+                                bool is_eop /*= false*/, u32 press /*= 0*/) {
     {
         std::unique_lock lock{port->port_mutex};
         if (index != -1 && port->flip_status.flip_pending_num > 16) {
@@ -800,16 +815,16 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
     if (!is_eop) {
         // Non EOP flips can arrive from any thread so ask GPU thread to perform them
         liverpool->SendCommand(
-            [=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns); });
+            [=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press); });
     } else {
-        SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns);
+        SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press);
     }
 
     return true;
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop,
-                                       s64 submit_ns) {
+                                       s64 submit_ns, u32 press) {
     Vulkan::Frame* frame;
     if (index == -1) {
         frame = presenter->PrepareBlankFrame(false);
@@ -839,13 +854,15 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .submit_ns = submit_ns,
             .queued_ns = std::chrono::steady_clock::now().time_since_epoch().count(),
             .presented = presented,
+            .press = press,
         });
     }
     // On the thread that queues every flip (the GPU thread), so presents keep their order.
     if (presented) {
-        RunPresenter([this, frame, hdr = port->is_hdr] {
+        RunPresenter([this, frame, hdr = port->is_hdr, press] {
             presenter->SetHDR(hdr);
             presenter->Present(frame);
+            PressShown(press);
         });
     }
 }
