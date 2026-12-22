@@ -63,7 +63,11 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     gc_budget_logged = instance.GetTotalMemoryBudget();
 }
 
-// The collector's marks for a device-local budget (after the system reserve): shadPS4's rule.
+// The collector's marks for a device-local budget (after the system reserve): shadPS4's rule, but
+// images stay until 60% of the budget is used. The rule alone gave an 8 GB card 40% (2.6 GB), which
+// the game's targets and textures always exceed: a GeForce RTX 2070 Super evicted about 100 images a
+// second for whole rounds. The critical mark, where images still in use go too,
+// is unchanged: more use of the card's memory than that was suspected in a lost device (issue #6).
 void TextureCache::SetGcMemoryMarks(s64 device_local_memory) {
     const s64 min_spacing_expected = device_local_memory - 1_GB;
     const s64 min_spacing_critical = device_local_memory - 512_MB;
@@ -71,7 +75,9 @@ void TextureCache::SetGcMemoryMarks(s64 device_local_memory) {
     const s64 min_vacancy_expected = (6 * mem_threshold) / 10;
     const s64 min_vacancy_critical = (2 * mem_threshold) / 10;
     pressure_gc_memory = static_cast<u64>(
-        std::max<u64>(std::min(device_local_memory - min_vacancy_expected, min_spacing_expected),
+        std::max<u64>(std::min(std::max(device_local_memory - min_vacancy_expected,
+                                        device_local_memory / 10 * 6),
+                               min_spacing_expected),
                       DEFAULT_PRESSURE_GC_MEMORY));
     critical_gc_memory = static_cast<u64>(
         std::max<u64>(std::min(device_local_memory - min_vacancy_critical, min_spacing_critical),
