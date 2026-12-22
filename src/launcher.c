@@ -469,6 +469,7 @@ static const Setting settings[] = {
     {"--verbose", "VERBOSE", 0},
     {"--verify-prepared", "VERIFY_PREPARED", 0},
     {"--vgpr-array", "VGPR_ARRAY", 0},
+    {"--vgpr-array-reduce", "VGPR_ARRAY_REDUCE", 0},
     {"--vk-markers", "VK_MARKERS", 0},
     {"--vk-record-thread", "VK_RECORD_THREAD", 0},
     {"--vk-validation-sync", "VK_VALIDATION_SYNC", 0},

@@ -153,6 +153,10 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     Shader::Optimization::LowerHardwareIntrinsics(program);
     Shader::IR::DumpProgram(program, info, "pre-lower-phi.");
 
+    // Through the array, values packed to 16 bits came back rounded, as on the console. The
+    // registers must not lose that to the folding of inverse operations below.
+    const bool keep_rounding = Shader::Optimization::VgprArrayToRegistersPass(program);
+
     // Prepare for structurization by clearing flow graph and lowering phis
     for (auto* ir_block : program.blocks) {
         ir_block->imm_predecessors.clear();
@@ -172,7 +176,8 @@ IR::Program TranslateProgram(const std::span<const u32>& code, Pools& pools, Inf
     Shader::Optimization::SharedMemoryBarrierPass(program, runtime_info, profile);
     Shader::Optimization::DeadCodeEliminationPass(program);
     Shader::Optimization::LowerWave64BallotPass(program, runtime_info, profile);
-    Shader::Optimization::ConstantPropagationPass(program.post_order_blocks);
+    Shader::Optimization::ConstantPropagationPass(program.post_order_blocks, keep_rounding);
+    Shader::Optimization::VgprArrayDeadWritePass(program);
     Shader::Optimization::DeadCodeEliminationPass(program);
     if (info.sw_stage == SwStage::Fragment && profile.needs_integer_interpolation_fix) {
         Shader::Optimization::InterpolatedIntegerPass(program);
