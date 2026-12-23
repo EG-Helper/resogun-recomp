@@ -2129,9 +2129,10 @@ void TextureCache::OwnMeta(const Image& image, VAddr address, MetaDataInfo info)
 }
 
 void TextureCache::DropMeta(const Image& image, VAddr address) {
-    // resogun: evicting an image unused for a minute dropped the record of the scene's depth
-    // buffer at the same address. Its next pass registered it anew, as cleared, and wiped the
-    // depth halfway through a frame: one frame with dark or see-through parts, seen in the lobby.
+    // resogun: removing an old image (ResolveOverlap, some seconds after its last use) dropped the
+    // record of the scene's depth buffer at the same address. Its next pass registered it anew, as
+    // cleared, and wiped the depth halfway through a frame: one frame with dark or see-through
+    // parts, seen in the lobby.
     const auto it = surface_metas.find(address);
     if (it != surface_metas.end() && it->second.owner == image.image_uid) {
         surface_metas.erase(it);
