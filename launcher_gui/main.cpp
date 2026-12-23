@@ -73,7 +73,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_LOGGING, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_LOWLAT, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS, ID_DISPLAY_NOTE, ID_GRAPHICS_NOTE,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -631,6 +631,41 @@ bool game_ready() {
     return !p.game.empty() && !p.image.empty() && fs::is_directory(data / L"game" / p.image, ec);
 }
 
+// --- the game's shaders: data\shaders, everything in it made by the game (vk_shader_prepare.cpp) -----
+
+bool has_shaders() {
+    std::error_code ec;
+    return fs::is_directory(data / L"shaders", ec) && !fs::is_empty(data / L"shaders", ec);
+}
+// Renamed first: that fails as a whole while a game has a file of it open, so none is left with half.
+bool delete_shaders() {
+    const fs::path shaders = data / L"shaders", old = data / L"shaders.old";
+    std::error_code ec;
+    fs::remove_all(old, ec); // of a launcher closed halfway
+    fs::rename(shaders, old, ec);
+    if (ec) return false;
+    fs::remove_all(old, ec);
+    return true;
+}
+void rebuild_shaders() {
+    if (game_running || !has_shaders()) return;
+    std::wstring ask = L"Delete the shaders the game has built and build them again?\n\n";
+    ask += setting_on("prepare_shaders", true)
+               ? L"The next start prepares them again, which takes some minutes. "
+               : L"Preparing is off, so the game builds them while you play and pauses for new ones. ";
+    ask += L"This can help when something is drawn wrong or the game closes at the start. Your saves and settings stay.";
+    if (MessageBoxW(window, ask.c_str(), kTitle, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    const HCURSOR cursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    const bool deleted = delete_shaders();
+    SetCursor(cursor);
+    if (!deleted) {
+        MessageBoxW(window, L"The shaders are in use. Close the game first, then try again.", kTitle, MB_ICONWARNING);
+        return;
+    }
+    MessageBoxW(window, setting_on("prepare_shaders", true) ? L"The shaders are deleted. Press Play to build them again."
+                                                            : L"The shaders are deleted.", kTitle, MB_ICONINFORMATION);
+}
+
 void refresh_status() {
     std::wstring s;
     Paths p = saved_paths();
@@ -645,6 +680,7 @@ void refresh_status() {
     s += L"\r\n\r\nEverything the game writes stays in " + data.wstring();
     SetWindowTextW(status_text, s.c_str());
     EnableWindow(controls[ID_PLAY], game_ready() && !busy);
+    EnableWindow(controls[ID_REBUILD], !game_running && has_shaders());
     size_t dumped = count_files(data / L"textures" / L"dump", L".dds");
     std::wstring t = std::to_wstring(dumped) + L" textures collected, " + std::to_wstring(packed) + L" in the HD pack.";
     SetWindowTextW(tex_count, t.c_str());
@@ -1521,6 +1557,7 @@ void play() {
     }
     CloseHandle(pi.hThread);
     game_running = true;
+    EnableWindow(controls[ID_REBUILD], FALSE);
     refresh_saves();
     ShowWindow(window, SW_MINIMIZE);
     std::thread([process = pi.hProcess] {
@@ -2421,7 +2458,8 @@ void create_controls() {
         30, 240, 640, 22, ID_FRAMEGEN);
     // settings.ini prepare_shaders: the game's shaders are built once, before the first start (vk_shader_prepare.cpp).
     add(PageGraphics, L"BUTTON", L"Prepare shaders before the first start (some minutes, once; then smooth play)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 268, 640, 22, ID_PREPARE);
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 268, 500, 22, ID_PREPARE);
+    add(PageGraphics, L"BUTTON", L"Rebuild shaders", BS_PUSHBUTTON | WS_TABSTOP, 540, 264, 140, 28, ID_REBUILD);
     // settings.ini shader_pop_in: draw late instead of pausing for shaders still building (vk_rasterizer.cpp).
     add(PageGraphics, L"BUTTON", L"Fewer pauses for shaders not prepared (objects may pop in late)", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 296, 640, 22, ID_POPIN);
@@ -2431,8 +2469,9 @@ void create_controls() {
         L"Frame generation adds a generated frame between each two of the game's, for up to twice the frames on a high "
         L"refresh rate display; fast-moving objects can smear. HDR and turning frame generation on apply at the next "
         L"start; the rest also change in the game's Display Settings (F10). Preparing builds the game's shaders before "
-        L"the first start and after a graphics driver update. A shader that was not prepared makes the game pause the "
-        L"first time it is drawn; Fewer pauses draws those objects late instead. Both apply at the next start.",
+        L"the first start and after a graphics driver update; Rebuild shaders does it again, for when something is "
+        L"drawn wrong. A shader that was not prepared makes the game pause the first time it is drawn; Fewer pauses "
+        L"draws those objects late instead. Both apply at the next start.",
         SS_LEFT, 30, 324, 650, 126, ID_GRAPHICS_NOTE);
 
     // Sound & controls
@@ -2529,6 +2568,7 @@ void on_command(int id, int code) {
     if (option_command(id, code)) { refresh_status(); return; }
     switch (id) {
     case ID_PLAY: play(); break;
+    case ID_REBUILD: rebuild_shaders(); break;
     case ID_OPEN_FOLDER: folder(root); break;
     case ID_OPEN_LOGS: // the launcher's and the server's, and the game's own (src/launcher.c)
         for (const fs::path& path : {logs, data / L"log"}) { fs::create_directories(path, ec); folder(path); }

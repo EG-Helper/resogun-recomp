@@ -8,6 +8,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 ## Unreleased
 
 - Fixed a flash of a single picture, mostly seen on the first visit to the lobby after a start: part of the scene went dark, or things behind a building showed through it
+- New button Rebuild shaders on the launcher's Graphics tab: deletes the shaders the game has built, so that the next start builds them again. For when something is drawn wrong or the game closes at the start; saves and settings stay
 
 ## v0.1.14
 
