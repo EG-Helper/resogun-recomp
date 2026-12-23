@@ -8,8 +8,9 @@
  * before it. That holds in both of its modes, checked on the pictures themselves: at the shot bar it
  * reads its pad and draws 60 times a second; elsewhere it reads 30 times a second, and a second thread
  * submits a picture in between.
- * Not in it: the keyboard's own delay, and after the last moment the wait for the display's next
- * refresh and the display itself. Presses only the port makes (skip_intro) are not measured. */
+ * The display's next refresh comes after that: videoout/driver.cpp adds it to the line where the driver
+ * can tell. Not in it: the keyboard's own delay and the display itself. Presses only the port makes
+ * (skip_intro) are not measured. */
 #include "runtime.h"
 #include <stdatomic.h>
 #include <stdio.h>

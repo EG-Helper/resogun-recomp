@@ -9,10 +9,14 @@
 #include "common/debug.h"
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
+#include "resogun_display_sync.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <queue>
+#include <string>
 
 namespace Vulkan {
 struct Frame;
@@ -123,18 +127,33 @@ private:
     void SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false,
                             s64 submit_ns = 0, u32 press = 0);
     void PresentThread(std::stop_token token);
+    void SteerThread(std::stop_token token, ResogunDisplaySync::Steering steering);
+    std::atomic<s64> refresh_at{0}; ///< steady-clock ns of a refresh of the display, or 0
     /// resogun: runs presenter work (acquire, blit, vkQueuePresent) off the vblank thread, in
     /// order. Acquire and present block while the GPU is the bottleneck (much longer on NVIDIA);
     /// on the vblank thread that delayed the guest's vblank events and its frame timing jumped.
     /// The presenter's frame pool still bounds how far the GPU command thread runs ahead.
     void SwapThread(std::stop_token token);
     void RunPresenter(std::function<void()> work, bool if_idle = false);
+    void ShowFrame(Vulkan::Frame* frame, bool hdr, u32 press);
+    void PressShown(u32 press);
+    void WatchPress();
 
     std::mutex swap_mutex;
     std::condition_variable_any swap_cv;
     std::deque<std::function<void()>> swap_queue;
     bool swap_busy = false;
     bool separate_swap = true;
+    /// resogun: the present thread's own: a press whose picture went to the display but is not known to
+    /// be on the screen yet, and one whose picture was not shown (window minimized).
+    struct WatchedPress {
+        std::string line;
+        u64 id;           ///< Swapchain::LastPresent
+        u64 presented_us; ///< runtime_press_now
+        u32 waiting;      ///< pictures before it
+    };
+    std::optional<WatchedPress> watched_press;
+    u32 unshown_press = 0;
     std::jthread swap_thread; ///< before present_thread: destroyed after it
 
     std::mutex mutex;

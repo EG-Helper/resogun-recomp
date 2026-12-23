@@ -42,6 +42,11 @@ public:
 
     void End();
 
+    /// resogun: the next tick comes this much later (earlier when negative).
+    void Move(std::chrono::nanoseconds by) {
+        total_wait += by;
+    }
+
     std::chrono::nanoseconds GetTotalWait() const {
         return total_wait;
     }

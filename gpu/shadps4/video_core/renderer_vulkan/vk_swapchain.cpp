@@ -188,7 +188,16 @@ bool Swapchain::Present() {
         return false;
     }
 
+    // resogun: numbered, so that Waiting can ask which pictures the display has shown. Not with frame
+    // generation: Streamline presents pictures of its own in between.
+    numbered = instance.IsPresentWaitSupported() && !frame_generation;
+    const u64 id = present_id + 1;
+    const vk::PresentIdKHR present_id_info = {
+        .swapchainCount = 1,
+        .pPresentIds = &id,
+    };
     const vk::PresentInfoKHR present_info = {
+        .pNext = numbered ? &present_id_info : nullptr,
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &present_ready[image_index],
         .swapchainCount = 1,
@@ -204,6 +213,9 @@ bool Swapchain::Present() {
         ASSERT_MSG(result == vk::Result::eSuccess, "Swapchain presentation failed: {}",
                    vk::to_string(result));
     }
+    if (numbered && (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR)) {
+        present_id = id;
+    }
 
     if (image_count > 0) {
         frame_index = (frame_index + 1) % image_count;
@@ -212,6 +224,25 @@ bool Swapchain::Present() {
     }
 
     return !needs_recreation;
+}
+
+u32 Swapchain::Waiting() {
+    while (shown_id < present_id && WaitShown(shown_id + 1, std::chrono::nanoseconds{0})) {
+    }
+    return u32(present_id - shown_id);
+}
+
+bool Swapchain::WaitShown(u64 id, std::chrono::nanoseconds timeout) {
+    if (id <= shown_id || !swapchain) {
+        return true;
+    }
+    const auto result = instance.GetDevice().waitForPresentKHR(swapchain, id, u64(timeout.count()));
+    if (result == vk::Result::eTimeout) {
+        return false;
+    }
+    // Shown, or a swapchain that is out of date and shows nothing more.
+    shown_id = id;
+    return true;
 }
 
 void Swapchain::FindPresentFormat() {
@@ -410,6 +441,7 @@ void Swapchain::Destroy() {
     image_count = 0;
     frame_index = 0;
     image_index = 0;
+    shown_id = present_id; // resogun: what waited went with the swapchain
 }
 
 void Swapchain::RefreshSemaphores() {

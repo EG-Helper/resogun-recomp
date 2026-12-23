@@ -8,7 +8,11 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 ## Unreleased
 
 - Fixed a flash of a single picture, mostly seen on the first visit to the lobby after a start: part of the scene went dark, or things behind a building showed through it
+- 60 FPS on 120 and 240 Hz displays: the game now keeps in step with the display's refreshes without ever waiting for them. Before, it gave that up a few seconds after the start on a 240 Hz display with G-Sync, and ran slower while it tried
+- Steadier 60 FPS on every display that does not run at 60 Hz, and with G-Sync or FreeSync: pictures come 16.2 to 17.2 ms apart instead of 15.2 to 18.2
+- G-Sync and FreeSync work at 60 FPS with VSync on, when the graphics driver has them on for windows too (seen on one 240 Hz G-Sync display). With Low latency on, each picture is then shown the moment it is ready
 - New button Rebuild shaders on the launcher's Graphics tab: deletes the shaders the game has built, so that the next start builds them again. For when something is drawn wrong or the game closes at the start; saves and settings stay
+- The `Press:` lines in the game's log now end with the time until the picture was on the screen, on graphics drivers that can tell
 
 ## v0.1.14
 

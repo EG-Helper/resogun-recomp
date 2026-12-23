@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <mutex>
 #include <vector>
 #include "common/types.h"
@@ -96,6 +97,20 @@ public:
         return needs_hdr;
     }
 
+    /// resogun: how many presented pictures the display has not shown yet; 0 where the driver cannot
+    /// tell (KnowsShown). Present thread only, like WaitShown.
+    u32 Waiting();
+    bool KnowsShown() const {
+        return numbered;
+    }
+
+    /// resogun: the last presented picture, and whether the display shows it within `timeout`. A picture
+    /// of a swapchain since remade counts as shown.
+    u64 LastPresent() const {
+        return present_id;
+    }
+    bool WaitShown(u64 id, std::chrono::nanoseconds timeout);
+
 private:
     /// Selects the best available swapchain image format
     void FindPresentFormat();
@@ -142,6 +157,9 @@ private:
     u32 image_count = 0;
     u32 image_index = 0;
     u32 frame_index = 0;
+    bool numbered = false; ///< resogun: the last picture was presented with a VkPresentIdKHR
+    u64 present_id = 0;    ///< resogun: the last such number
+    u64 shown_id = 0;      ///< resogun: the last one known to be on the display
     bool needs_recreation = true;
     bool needs_hdr = false;    // The game requested HDR swapchain
     bool supports_hdr = false; // SC supports HDR output

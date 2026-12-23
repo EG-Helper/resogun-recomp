@@ -486,8 +486,8 @@ DisplayRowText DisplayRowAt(int row) {
     case RowLatency:
         return {"Low latency", s.low_latency ? "On" : "Off",
                 "Shows each finished frame at the next refresh instead of holding it for the game's "
-                "next frame tick: about one frame less delay between your button and the screen. The "
-                "game's own timing, and the shot bar's, stay as they are."};
+                "next frame tick: about one frame less delay between your button and the screen. With "
+                "G-Sync or FreeSync, at once. The game's own timing, and the shot bar's, stay as they are."};
     case RowLow: {
         std::string text = s.low_graphics_saved ? "On" : "Off";
         if (s.low_graphics_saved != s.low_graphics || s.render_resolution != s.startup_render_resolution) {

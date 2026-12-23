@@ -95,7 +95,12 @@ public:
 
     Frame* PrepareBlankFrame(bool present_thread);
 
-    void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    /// resogun: returns whether the frame went to the display: not while minimized.
+    bool Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    /// resogun: what the display has shown of it. Present thread only.
+    Swapchain& Display() {
+        return swapchain;
+    }
     /// resogun: a black frame with the loading screen (ResogunOverlay::SetLoading) only.
     void PresentLoadingFrame();
     Frame* PrepareLastFrame();

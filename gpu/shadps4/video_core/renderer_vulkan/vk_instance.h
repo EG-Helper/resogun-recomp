@@ -506,6 +506,11 @@ public:
         return full_screen_exclusive;
     }
 
+    /// resogun: whether VK_KHR_present_id and VK_KHR_present_wait are enabled.
+    bool IsPresentWaitSupported() const {
+        return present_wait;
+    }
+
     /// Returns whether the device can report memory usage.
     bool CanReportMemoryUsage() const {
         return supports_memory_budget;
@@ -607,6 +612,7 @@ private:
     bool amd_shader_info{};                // resogun: with it, VK_AMD_shader_info when present
     bool supports_memory_budget{};
     bool full_screen_exclusive{}; // resogun: VK_EXT_full_screen_exclusive
+    bool present_wait{};          // resogun: VK_KHR_present_id and VK_KHR_present_wait
     bool supports_block_texel_view{};
     u64 total_memory_budget{};
     std::vector<size_t> valid_heaps;
