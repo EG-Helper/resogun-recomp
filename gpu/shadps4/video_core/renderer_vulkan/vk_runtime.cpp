@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <boost/container/small_vector.hpp>
 #include "resogun_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
@@ -197,7 +198,48 @@ bool Runtime::Transit(VideoCore::Image* image, vk::ImageLayout dst_layout,
     BeforeImageAccess();
     const size_t prev_num_barriers = static_cast<size_t>(image_barriers.size());
     image->GetBarriers(image_barriers, dst_layout, dst_access, dst_stage, subres_range);
-    return image_barriers.size() != prev_num_barriers;
+    const bool added = image_barriers.size() != prev_num_barriers;
+    MergePendingBarriers(image, prev_num_barriers);
+    return added;
+}
+
+// resogun: the barriers of one flush go into one vkCmdPipelineBarrier2, whose entries are not
+// ordered against each other. A draw that uses an image twice (the course lighting pass samples
+// the depth buffer it also has bound read-only as its depth attachment) queued two transitions of
+// it: depth write -> sampled, then sampled -> attachment. The second one's source scope (a shader
+// read) does not cover the depth writes of the pass before, so the GPU may change the layout, or
+// the lighting pass may read depth, before those writes land (sync validation: WRITE_AFTER_WRITE
+// on the layout transition).
+// A transition of a subresource that already has one queued is folded into it: the first one's
+// source scope and old layout, the last one's new layout, both destination scopes.
+void Runtime::MergePendingBarriers(VideoCore::Image* image, size_t first_new) {
+    for (size_t i = first_new; i < image_barriers.size();) {
+        const auto& added = image_barriers[i];
+        auto earlier = std::find_if(image_barriers.begin(), image_barriers.begin() + first_new,
+                                    [&](const vk::ImageMemoryBarrier2& b) {
+                                        return b.image == added.image &&
+                                               b.subresourceRange == added.subresourceRange;
+                                    });
+        if (earlier == image_barriers.begin() + first_new) {
+            ++i;
+            continue;
+        }
+        earlier->newLayout = added.newLayout;
+        earlier->dstStageMask |= added.dstStageMask;
+        earlier->dstAccessMask |= added.dstAccessMask;
+        // The next transition must wait for every use the merged barrier makes available. Added to
+        // the state, not set: a whole-image transition of an image with parts merges one by one.
+        const auto& range = earlier->subresourceRange;
+        auto& states = image->backing->subresource_states;
+        VideoCore::Image::State* state = &image->backing->state;
+        if (!states.empty() && range.levelCount == 1 && range.layerCount == 1) {
+            state = &states[range.baseMipLevel * image->info.resources.layers +
+                            range.baseArrayLayer];
+        }
+        state->pl_stage |= earlier->dstStageMask;
+        state->access_mask |= earlier->dstAccessMask;
+        image_barriers.erase(image_barriers.begin() + i);
+    }
 }
 
 Runtime::TransferMark::TransferMark(Runtime& runtime, const char* what,

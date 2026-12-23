@@ -118,6 +118,8 @@ private:
     StagingBufferPool staging_pool;
     BarrierTracker barrier_tracker;
     VideoCore::Image::Barriers image_barriers;
+    /// resogun: folds transitions queued since `first_new` into earlier ones of the same subresource.
+    void MergePendingBarriers(VideoCore::Image* image, size_t first_new);
     vk::MemoryBarrier2 memory_barrier{};
     // resogun: ranges inserted into barrier_tracker since its last Clear(); re-inserting a
     // contained range is a no-op, and draws re-bind the same ranges constantly.
