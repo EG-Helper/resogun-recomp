@@ -5,7 +5,7 @@ Each release's section becomes the text of its GitHub release (`tools/release_no
 without one does not publish. Keep each entry on one line: GitHub shows a line break in release
 text as a break. Sections from v0.15 down are from the Resogun runner this port is built on.
 
-## Unreleased
+## v0.1.15
 
 - Fixed a flash of a single picture, mostly seen on the first visit to the lobby after a start: part of the scene went dark, or things behind a building showed through it
 - Online: the other players' golfers should move more smoothly. The host's server held back part of every reply to the other PCs for up to 50 ms, so in a game between three homes each of them got through only 5 to 6 times a second. Only the host needs this version for it
@@ -14,6 +14,10 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - G-Sync and FreeSync work at 60 FPS with VSync on, when the graphics driver has them on for windows too (seen on one 240 Hz G-Sync display). With Low latency on, each picture is then shown the moment it is ready
 - New button Rebuild shaders on the launcher's Graphics tab: deletes the shaders the game has built, so that the next start builds them again. For when something is drawn wrong or the game closes at the start; saves and settings stay
 - New option More responsive shot bar on the launcher's Display tab, off by default: the marker is shown sooner after the game reads your button, 17 ms instead of 50 on a 60 Hz screen (RTX 5070 Ti), so the presses for power and accuracy feel more direct. If you are used to the delay you may press early at first. On screens that are not 60 Hz it saves about half as much. A PC that cannot keep up goes back to the usual timing for a few swings. Applies at the next start (`settings.ini`: `responsive_shot_bar=1`)
+- New option Practice mode on the launcher's Sound & controls tab, off by default: press L3 and R3 together, or F7, and your last shot is taken again from the same spot, without the stroke. Press it while the ball is still moving and it waits for the ball to stop. Only your own shots, not the computer's, and never online. What the first try earned or used up, such as coins or a special ball, may not be put back
+- New button on the launcher's Saves tab: Copy selected, with everything unlocked. It makes a second save with the same golfer and every course, tee, club, ball, outfit, cart, fishing and swimming open and all rivals beaten. The save it was made from stays as it is, and Use this save switches between them
+- The controller keeps working while another window is active, so you can play on one monitor and use another. On by default; the launcher's Sound & controls tab has a switch. Use the window mode Borderless (the default) or Window for it: Fullscreen minimizes the game when you click elsewhere. The keyboard still needs the game's window to be active
+- The launcher explains one setting at a time: point at it, or select it, and the foot of the page says what it does, and why it is greyed out if it is. The long notes on the Display, Graphics, Sound & controls and Saves tabs are gone
 - Fixed a possible crash when the window mode is changed while the game runs
 - Moving the game to a monitor with another refresh rate while it runs no longer slows it down. From a 60 Hz monitor to a 240 Hz one it dropped to about 52 FPS until the next start
 - The Monitor chosen in the launcher is used: the game always opened on the primary display before

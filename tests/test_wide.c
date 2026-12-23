@@ -36,6 +36,13 @@ int resogun_gpu_low_latency(void) { return bar_low_latency; }
 static int bar_option;
 int resogun_responsive_shot_bar(void) { return bar_option; }
 void resogun_gpu_show_at_once(int on) { bar_shown=on; ++bar_shows; }
+/* Practice mode and the unlocked save (below). */
+static int practice_option, retry_held, notices;
+static const char *user_dir = "no-such-folder";
+int resogun_practice_mode(void) { return practice_option; }
+int runtime_pad_retry(void) { return retry_held; }
+void resogun_gpu_notice(const char *text, int milliseconds) { assert(text && milliseconds > 0); ++notices; }
+const char *runtime_file_user_dir(void) { return user_dir; }
 void compat_sleep_ns(uint64_t ns) { bar_pass(ns/1000); }
 void *runtime_low_map(size_t size, int prot) {
     (void)prot;
@@ -145,6 +152,102 @@ static void test_collab(void) {
     assert(collab_seen_count == 2);
 }
 
+/* A save with unlock-everything.txt: what the game opens as you play is open, the same values as the
+ * game's, once; what was seen already and the parts the game lacks stay as they are. */
+static uint16_t half(const unsigned char *at) { uint16_t v; memcpy(&v, at, 2); return v; }
+static uint32_t word(const unsigned char *at) { uint32_t v; memcpy(&v, at, 4); return v; }
+static void test_unlock(void) {
+    unsigned char *trees = calloc(42, 24), *save = calloc(1, 0xfa1000);
+    assert(trees && save);
+    /* Tree 5: 40 over 12 and 8980 (a part without its texture), 41 below 8980. */
+    unsigned char *header = collab_node(0), *root = collab_node(40), *left = collab_node(12), *right = collab_node(8980), *low = collab_node(41);
+    header[0x19] = 1;
+    collab_link(header, 0, left); collab_link(header, 8, root); collab_link(header, 0x10, right);
+    collab_link(root, 0, left); collab_link(root, 8, header); collab_link(root, 0x10, right);
+    collab_link(left, 0, header); collab_link(left, 8, root); collab_link(left, 0x10, header);
+    collab_link(right, 0, low); collab_link(right, 8, root); collab_link(right, 0x10, header);
+    collab_link(low, 0, header); collab_link(low, 8, right); collab_link(low, 0x10, header);
+    collab_link(trees, 5 * 24 + 8, header);
+#define ITEM(id) save[0x3723e8 + (size_t)(id) * 0x44]
+    ITEM(12) = 4; ITEM(40) = 2;
+    save[0x6c00 + 0xc2] = 4;                         /* the first course, seen */
+    save[0x294839] = 0xff;
+    save[0x5da4] = 3; save[0x5dd8] = 2; save[0x5da0] = 2; save[0x5dd4] = 2; /* two rivals beaten */
+    save[0x5d9c] = 1; save[0x5dec] = 9;
+    golf_unlock(save, trees);
+    assert(ITEM(12) == 4 && ITEM(40) == 3 && ITEM(41) == 3 && ITEM(8980) == 0 && ITEM(13) == 0);
+    assert(save[0x6c00] == 0 && save[0x6c00 + 0xc2] == 4 && save[0x6c41 + 0xc2] == 3);
+    assert(save[0x6c00 + 5 * 0xc2] == 3 && save[0x6c41 + 5 * 0xc2] == 3 && save[0x6c00 + 6 * 0xc2] == 0);
+    assert(save[0x7c2b] == 3 && save[0x7c6c] == 3);
+    for (int i = 0; i < 7; ++i) assert(save[0x7cad + i * 0x41] == (i == 4 ? 0 : 3));
+    for (int i = 0; i < 5; ++i) assert(save[0x7e74 + i * 0x41] == 3);
+    float tank; memcpy(&tank, save + 0xfa0fe4, 4);
+    assert(tank == 100.0f && save[0x294839] == 0);
+    for (int i = 0; i < 6; ++i) assert(word(save + 0x5da4 + i * 4) == 7 && half(save + 0x5dd8 + i * 2) == 3);
+    assert(word(save + 0x5da4 + 24) == 0x3ffff && half(save + 0x5dd8 + 12) == 18);
+    assert(half(save + 0x5da0) == 36 && save[0x5dd4] == 36 && save[0x5df8] == 6 && !save[0x5d9c] && !save[0x5dec]);
+    unsigned char *once = malloc(0xfa1000);
+    assert(once);
+    memcpy(once, save, 0xfa1000);
+    golf_unlock(save, trees);                        /* and nothing the next time */
+    assert(!memcmp(once, save, 0xfa1000));
+#undef ITEM
+    free(once); free(save); free(trees); free(header); free(root); free(left); free(right); free(low);
+}
+
+/* Practice mode: the retry asks for shot setup with the redo flag, once, when the ball rests. */
+static void test_practice(void) {
+    const int foreign = clock_foreign;
+    unsigned char *image = calloc(1, 0x2c9d000), *manager = calloc(1, 0x100), *round = calloc(1, 0x600),
+                  *rules = calloc(1, 0x2f000), *player = calloc(1, 0x100), *data = calloc(1, 0x100);
+    assert(image && manager && round && rules && player && data);
+    static const unsigned char redo[] = {0x48,0x8b,0x80,0x90,0,0,0, 0x80,0xb8,0x8c,0x02,0,0,0, 0x0f,0x85,0xbb,0x04,0,0,
+                                         0xc6,0x80,0xe6,0x03,0,0,0x01, 0xc6,0x80,0x90,0x03,0,0,0,
+                                         0xc7,0x80,0x7c,0x02,0,0,0x03,0,0,0};
+    clock_foreign = 1; practice_option = 1;
+    assert(!runtime_game_golf_practice(image));      /* not eboot 1.17 */
+    memcpy(image + GOLF_REDO, redo, sizeof redo);
+    practice_option = 0;
+    assert(!runtime_game_golf_practice(image));      /* off, as it comes */
+    practice_option = 1;
+    assert(runtime_game_golf_practice(image));
+    unsigned char *const before = game_image;
+    game_image = image;
+#define STATE(n) (*(uint32_t *)(round + 0x278) = (n))
+#define PRESS() (retry_held = 0, golf_practice_frame(), retry_held = 1, golf_practice_frame(), retry_held = 0, golf_practice_frame())
+#define ASKED() (round[0x28c] == 1 && round[0x3e6] == 1 && word(round + 0x27c) == 3)
+#define NOTHING() (!round[0x28c] && !round[0x3e6] && !word(round + 0x27c))
+#define TAKEN() (round[0x28c] = round[0x3e6] = round[0x27c] = 0)
+    PRESS();                                         /* no round: a menu */
+    collab_link(image, 0x2c99d30, manager); collab_link(manager, 0x90, round);
+    STATE(8); PRESS(); assert(NOTHING());            /* nobody shooting yet */
+    collab_link(round, 0x1b0, player); collab_link(player, 0x90, data); collab_link(image, 0x2c9a068, rules);
+    uint32_t *mode = (uint32_t *)(rules + 0x2ec48), *kind = (uint32_t *)(data + 0x34);
+    *mode = 12;
+    STATE(3); PRESS(); STATE(8); golf_practice_frame(); assert(NOTHING()); /* pressed before the shot */
+    PRESS(); assert(ASKED()); TAKEN();
+    golf_practice_frame(); assert(NOTHING());        /* once */
+    STATE(7); PRESS(); assert(NOTHING()); STATE(8); golf_practice_frame(); assert(ASKED()); TAKEN(); /* in the air: waits */
+    STATE(7); PRESS(); STATE(12); golf_practice_frame(); STATE(8); golf_practice_frame(); assert(NOTHING());
+    round[0x28c] = 1; PRESS(); assert(!round[0x3e6]); round[0x28c] = 0; /* the game's own request comes first */
+    golf_practice_frame(); assert(ASKED()); TAKEN();
+    *kind = 2; PRESS(); assert(NOTHING()); *kind = 0; /* the computer's shot */
+    for (uint32_t online = 14; online <= 25; ++online) {
+        *mode = online;
+        const int told = notices;
+        STATE(8); PRESS(); assert(NOTHING() && notices == told + 1);
+        STATE(9); PRESS(); assert(NOTHING());
+    }
+    *mode = 12; STATE(8); golf_practice_frame(); assert(NOTHING()); /* and nothing kept for later */
+#undef STATE
+#undef PRESS
+#undef ASKED
+#undef NOTHING
+#undef TAKEN
+    game_image = before; golf_practice_on = 0; practice_option = 0; clock_foreign = foreign;
+    free(image); free(manager); free(round); free(rules); free(player); free(data);
+}
+
 /* The shot bar's hand-over (golf_present_early) with the game's own function played by bar_next: the
  * picture waiting is sent and a vblank passes, then the built one's drawing starts, through `ready` later. */
 static unsigned char bar_game[0x18200], bar_pictures[2*0x6f8];
@@ -249,6 +352,8 @@ static void shot_bar_option(void) {
 int main(void) {
     shot_bar();
     shot_bar_option();
+    test_unlock();
+    test_practice();
     /* 21:9 at 2560x1080: 5120 at 2160 lines, so x4/3. */
     assert(runtime_game_wide_width("mrt_albedo", 1920, 1080, 5120) == 2560);
     assert(runtime_game_wide_width("mrt_albedo", 1920, 2160, 5120) == 2560); /* checkerboard: half of 5120 */

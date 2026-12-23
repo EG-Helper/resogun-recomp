@@ -113,6 +113,8 @@ unsigned long long resogun_gpu_copy_yields(void);
 void resogun_gpu_sync_report(void);
 /* Frames handed to the presenter since start (hang dump). */
 unsigned long long resogun_gpu_flips(void);
+/* settings.ini practice_mode (RESOGUN_PRACTICE_MODE, default off): the last shot can be taken again. Read at start. */
+int resogun_practice_mode(void);
 /* settings.ini responsive_shot_bar (RESOGUN_RESPONSIVE_SHOT_BAR, default off): 1 brings the shot bar's
  * pictures to the display up to two refreshes sooner. Read at start. */
 int resogun_responsive_shot_bar(void);

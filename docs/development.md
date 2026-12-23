@@ -276,6 +276,16 @@ CPUs missing an instruction set ever use. The icon of both exes is `res/resogun.
 
 ## Input
 
+Two options for Everybody's Golf 1.17 in `src/runtime_game.c` use what the game has itself.
+`practice_mode=1` (settings.ini, off by default) asks for the redo of its Training mode in the other offline
+modes: F7, or L3 and R3 together, once the ball rests (`golf_practice_frame`). It is refused in the online
+modes and does nothing on the computer's shots. A save folder with an `unlock-everything.txt` beside its
+`savedata` (the launcher's Copy selected, with everything unlocked) has everything opened each time it is
+loaded, with the values the game writes when it opens those things (`golf_unlock`); the game then saves them.
+
+`pad_in_background=1` (settings.ini, on by default) keeps gamepads working while another program has the
+focus (SDL's joystick background events). Keys always need the focus.
+
 The pad and keyboard layouts are fixed tables in `src/runtime_pad.c` (README "Controls"): gamepads map
 by button position, keys by physical position. `resogun --gamepad` prints the connected pad and its
 labels.

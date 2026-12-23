@@ -73,11 +73,11 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_LOGGING, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
-    ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS, ID_DISPLAY_NOTE, ID_GRAPHICS_NOTE,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK, ID_PADBACK, ID_PRACTICE,
+    ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
-    ID_PROFILES, ID_PROFILE_NAME, ID_PROFILE_USE, ID_PROFILE_NEW, ID_PROFILE_COPY, ID_PROFILE_RENAME,
+    ID_PROFILES, ID_PROFILE_NAME, ID_PROFILE_USE, ID_PROFILE_NEW, ID_PROFILE_COPY, ID_PROFILE_UNLOCK, ID_PROFILE_RENAME,
     ID_PROFILE_DELETE, ID_PROFILE_BACKUP, ID_PROFILE_OPEN, ID_PROFILE_STATUS,
     ID_TROPHY_LIST, ID_TROPHY_STATUS,
     ID_ONLINE_NAME, ID_ONLINE_PORT, ID_ONLINE_HOST, ID_SERVER, ID_UPNP, ID_INVITE, ID_INVITE_CODE, ID_FIND, ID_FOUND,
@@ -225,6 +225,19 @@ bool last_saved(const std::wstring& name, SYSTEMTIME& local) {
     }
     FILETIME lt;
     return any && FileTimeToLocalFileTime(&newest, &lt) && FileTimeToSystemTime(&lt, &local);
+}
+// A save made with "Copy, all unlocked" has this file: the game opens everything on it (src/runtime_game.c, golf_unlock).
+fs::path unlock_marker(const std::wstring& name) { return save_dir(name) / L"unlock-everything.txt"; }
+bool is_unlocked(const std::wstring& name) {
+    std::error_code ec;
+    return fs::exists(unlock_marker(name), ec);
+}
+bool mark_unlocked(const std::wstring& name) {
+    FILE* f = _wfopen(unlock_marker(name).c_str(), L"wb");
+    if (!f) return false;
+    const bool ok = fputs("The game opens everything on this save when it loads it. Without this file it stops doing that; "
+                          "what is open stays open.\r\n", f) >= 0;
+    return fclose(f) == 0 && ok;
 }
 // A save name the folder can take: 1 to 32 characters, none of \ / : * ? " < > |, no dot or space at
 // the end, not a reserved device name.
@@ -502,7 +515,7 @@ bool merge_dump(const fs::path& base, const fs::path& update, const fs::path& ou
 
 // --- window -------------------------------------------------------------------------------------------
 
-HFONT font, big_font, title_font, small_font;
+HFONT font, bold_font, big_font, title_font, small_font;
 int dpi = 96;
 int px(int v) { return MulDiv(v, dpi, 96); }
 std::vector<std::vector<HWND>> pages;
@@ -686,6 +699,135 @@ void refresh_status() {
     SetWindowTextW(tex_count, t.c_str());
 }
 
+// --- the note at the foot of a settings page: what the setting under the pointer, or else the selected one, does ---
+
+struct Help { int id; const wchar_t *title, *text; };
+const Help helps[] = {
+    // Display
+    {ID_WINDOW, L"Window mode", L"Borderless covers the screen and lets you use other windows beside the game. Fullscreen switches the "
+        L"screen to a mode of its own, and minimizes the game when you click elsewhere. Window keeps a frame around it."},
+    {ID_SIZE, L"Window size", L"The size of the game's window. The two other window modes find their size themselves."},
+    {ID_MONITOR, L"Monitor", L"The screen the game opens on."},
+    {ID_PRO, L"Console mode", L"PS4 Pro has the 60 FPS mode and lets you pick the render resolution. PS4 runs the game as on a base PS4: "
+        L"30 FPS and its own 1080p size."},
+    {ID_RENDER, L"Render resolution", L"The size the game draws its scenes at, scaled to the window. Higher is sharper and needs a faster "
+        L"graphics card. At 3840 x 2160 some course flyovers drop below 60 FPS."},
+    {ID_VSYNC, L"VSync", L"On: the picture never tears. Off: each refresh of the screen shows the newest picture. With tearing allowed "
+        L"a picture is shown the moment it is ready, for the least delay, and moving edges can look cut."},
+    {ID_MISSFLASH, L"Miss-shot flash", L"On a badly timed swing the original game shows the whole screen in inverted colors for half a "
+        L"second. Off hides that."},
+    {ID_LOWLAT, L"Low latency", L"Shows each picture as soon as it is drawn instead of at the game's next step, about 15 ms sooner. Also the "
+        L"one to turn on for a G-Sync or FreeSync screen, with VSync on."},
+    {ID_RESPONSIVEBAR, L"More responsive shot bar", L"For the presses that set power and accuracy: the marker you see is closer to where the game "
+        L"has it. The gain is largest on a 60 Hz screen. If you are used to the delay, you may press early at first."},
+    {ID_LOWGFX, L"Low graphics", L"For weak PCs: draws the scene at 720 lines, with anti-aliasing, HD textures, extra texture filtering and frame "
+        L"generation off. Your own choices for those come back when you turn it off."},
+    {ID_SIXTY, L"60 FPS mode", L"Holds the game's own Frame rate priority on in every scene. Off leaves that choice to the game's options."},
+    // Graphics
+    {ID_SMAA, L"Anti-aliasing", L"Smooths jagged edges. Off keeps the game's own look."},
+    {ID_SHARPEN, L"Sharpening", L"Scales the picture to the window with AMD FSR 1 and makes edges crisper. F9 switches it while you play, to "
+        L"compare."},
+    {ID_SHARPNESS, L"Sharpening strength", L"How crisp the edges are made."},
+    {ID_ANISO, L"Anisotropic filtering", L"Keeps fairways and greens sharp where you see them at a slant."},
+    {ID_LOD, L"High-res texture detail", L"Picks sharper textures when the render resolution is above 1080 lines. It can add a little "
+        L"shimmer."},
+    {ID_HDR, L"HDR", L"The game's own HDR picture, for a screen with HDR. Turn on Use HDR in Windows' display settings first. Applies at the "
+        L"next start."},
+    {ID_FRAMEGEN, L"Frame generation", L"Adds a generated picture between each two of the game's, for up to twice the frames on a high refresh "
+        L"rate screen. Fast-moving objects can smear. Turning it on applies at the next start."},
+    {ID_PREPARE, L"Prepare shaders", L"Builds the game's shaders before the first start, and again after a graphics driver update. It takes some "
+        L"minutes, once. Without it the game pauses the first time each new thing is drawn."},
+    {ID_REBUILD, L"Rebuild shaders", L"Deletes the shaders the game has built, so that the next start builds them again. For when something is "
+        L"drawn wrong or the game closes at the start. Your saves and settings stay."},
+    {ID_POPIN, L"Fewer pauses", L"When something needs a shader that was not prepared, the game plays on and draws it a moment later instead of "
+        L"pausing, so objects may pop in. Applies at the next start."},
+    // Sound & controls
+    {ID_VOLUME, L"Master volume", L"How loud the whole game is. 100% is its own level."},
+    {ID_SPEAKERS, L"Speakers", L"The speakers the game mixes its sound for."},
+    {ID_DEADZONE, L"Stick dead zone", L"Ignores small movement near the middle of the stick. Try 6% for a worn stick that drifts."},
+    {ID_OUTER, L"Stick outer zone", L"Reads the stick as fully pushed a little before its rim, for a stick that no longer gets there."},
+    {ID_TRIGGER, L"L2 / R2 press point", L"How far the triggers must be pulled to count as pressed."},
+    {ID_RUMBLE, L"Rumble", L"How strongly the controller shakes."},
+    {ID_SWAP, L"Swap Cross and Circle", L"For controllers that have the two buttons the other way round."},
+    {ID_INTRO, L"Skip the start-up logos", L"Goes to the main menu without the logos."},
+    {ID_TITLE_BACK, L"Back on the title screen", L"Circle (B) or Esc on the title screen asks whether to close the game. Off, it does nothing "
+        L"there."},
+    {ID_PADBACK, L"Controller in the background", L"For playing on one screen while you use another. Needs the window mode Borderless or "
+        L"Window. The keyboard only works while the game's window is active."},
+    {ID_PRACTICE, L"Practice mode", L"Once you have hit a shot, press L3 and R3 together, or F7, to take it again from the same spot. The first try "
+        L"does not count. Only for your own shots, and never online."},
+    {ID_OPEN_SETTINGS, L"settings.ini", L"Every setting in one text file, each with a comment. The keyboard keys are set there too, in the "
+        L"lines that begin with key_."},
+    // Saves
+    {ID_PROFILES, L"Your saves", L"Each has its own golfer and progress. Main is in data\\save, the others are in data\\saves."},
+    {ID_PROFILE_USE, L"Use this save", L"The game loads the selected save from its next start."},
+    {ID_PROFILE_BACKUP, L"Back up", L"Copies the selected save to data\\backups."},
+    {ID_PROFILE_DELETE, L"Move to Recycle Bin", L"The selected save can be restored from there. Main cannot be deleted here."},
+    {ID_PROFILE_OPEN, L"Open folder", L"Shows the files of the selected save."},
+    {ID_PROFILE_NAME, L"Name", L"The name for a new save, a copy, or the new name of the selected one."},
+    {ID_PROFILE_NEW, L"New empty save", L"Starts the game from the beginning with a new golfer. Type a name first."},
+    {ID_PROFILE_COPY, L"Copy selected", L"Makes a second save with the same golfer and progress. Type a name first."},
+    {ID_PROFILE_RENAME, L"Rename", L"Gives the selected save the name you typed. Main keeps its name."},
+    {ID_PROFILE_UNLOCK, L"Copy with everything unlocked", L"Makes a second save with the same golfer and every course, club, ball and outfit open. "
+        L"The selected save stays as it is, and Use this save switches between them."},
+    {ID_COLLAB, L"Collab outfits and cups", L"The outfits of the game's tie-ins with other games: all yours from the start, to be earned, or "
+        L"locked as they are on a PS4 today."},
+};
+struct NoteArea { HWND title, text; const wchar_t* idle; };
+std::map<int, NoteArea> note_areas;  // by page
+std::map<HWND, int> note_labels;     // a row's label stands for its list
+int note_id, note_pointed, note_selected;
+
+// Why a greyed-out setting does nothing now, or null.
+const wchar_t* disabled_reason(int id) {
+    if (IsWindowEnabled(controls[id])) return nullptr;
+    const bool low = checked(ID_LOWGFX);
+    switch (id) {
+    case ID_SIZE: return L"Only used when the window mode is Window.";
+    case ID_SHARPNESS: return L"Only used with Sharpening on.";
+    case ID_FRAMEGEN: if (!low) return L"This copy came without the NVIDIA files it needs."; [[fallthrough]];
+    case ID_PRO: case ID_SMAA: case ID_ANISO: case ID_LOD: return L"Low graphics, on the Display tab, decides this now.";
+    case ID_RENDER: case ID_SIXTY: return low ? L"Low graphics decides this now." : L"Only used when the console mode is PS4 Pro.";
+    }
+    return nullptr;
+}
+void show_note(int id) {
+    auto area = note_areas.find(TabCtrl_GetCurSel(tabs));
+    note_id = id;
+    if (area == note_areas.end()) return;
+    const Help* help = nullptr;
+    for (const Help& h : helps) if (h.id == id) help = &h;
+    std::wstring title = help ? help->title : L"", text = help ? help->text : area->second.idle;
+    if (const wchar_t* reason = help ? disabled_reason(id) : nullptr) text = std::wstring(reason) + L" " + text;
+    for (auto [control, line] : {std::pair(area->second.title, &title), std::pair(area->second.text, &text)}) {
+        std::wstring now(GetWindowTextLengthW(control) + 1, L'\0');
+        now.resize(GetWindowTextW(control, now.data(), (int)now.size()));
+        if (now != *line) SetWindowTextW(control, line->c_str());
+    }
+}
+// The setting a control or a label on the page belongs to; 0 without a note.
+int noted(HWND control) {
+    auto label = note_labels.find(control);
+    const int id = label != note_labels.end() ? label->second : control ? GetDlgCtrlID(control) : 0;
+    for (const Help& h : helps) if (h.id == id && controls[id] && IsWindowVisible(controls[id])) return id;
+    return 0;
+}
+// After each message of the window: what changed last, the pointer's place or the selection, picks the note.
+void follow_note(const MSG& msg) {
+    const int selected = noted(GetFocus());
+    int pointed = note_pointed;
+    if (msg.message == WM_MOUSEMOVE && (msg.hwnd == window || IsChild(window, msg.hwnd))) {
+        POINT at{(short)LOWORD(msg.lParam), (short)HIWORD(msg.lParam)};
+        MapWindowPoints(msg.hwnd, window, &at, 1);
+        pointed = noted(ChildWindowFromPointEx(window, at, CWP_SKIPINVISIBLE)); // greyed-out ones and labels too
+    }
+    if (selected == note_selected && pointed == note_pointed) return;
+    const int next = selected != note_selected && selected ? selected : pointed ? pointed : selected;
+    note_selected = selected;
+    note_pointed = pointed;
+    if (next != note_id) show_note(next);
+}
+
 void show_page(int page) {
     for (size_t i = 0; i < pages.size(); ++i)
         for (HWND c : pages[i]) ShowWindow(c, (int)i == page ? SW_SHOW : SW_HIDE);
@@ -693,6 +835,8 @@ void show_page(int page) {
     if (page == PageTrophies) refresh_trophies();
     if (page == PageOnline) refresh_online();
     refresh_status();
+    note_pointed = note_selected = 0;
+    show_note(0);
 }
 
 void set_busy(bool on) {
@@ -2104,16 +2248,16 @@ void refresh_saves() {
         } else {
             line += L"   (new: the game starts from the beginning)";
         }
+        if (is_unlocked(shown_saves[i])) line += L"   [all unlocked]";
         if (shown_saves[i] == chosen) line += L"   [in use]";
         SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)line.c_str());
         if (keep < 0 && shown_saves[i] == chosen) keep = (int)i;
     }
     SendMessageW(list, LB_SETCURSEL, std::clamp(keep, 0, (int)shown_saves.size() - 1), 0);
     const bool idle = !game_running;
-    for (int id : {ID_PROFILE_USE, ID_PROFILE_NEW, ID_PROFILE_COPY, ID_PROFILE_RENAME, ID_PROFILE_DELETE})
+    for (int id : {ID_PROFILE_USE, ID_PROFILE_NEW, ID_PROFILE_COPY, ID_PROFILE_UNLOCK, ID_PROFILE_RENAME, ID_PROFILE_DELETE})
         EnableWindow(controls[id], idle);
-    std::wstring status = L"The game uses \"" + chosen + L"\". Every save keeps its own progress; display "
-                          L"and texture settings are shared.";
+    std::wstring status = L"The game uses \"" + chosen + L"\".";
     if (game_running) status = L"The game is running: saves can be changed after it closes.";
     SetWindowTextW(controls[ID_PROFILE_STATUS], status.c_str());
 }
@@ -2160,6 +2304,25 @@ void save_action(int id) {
             MessageBoxW(window, L"Copying the save failed.", kTitle, MB_ICONERROR);
             return;
         }
+        if (is_unlocked(picked)) mark_unlocked(name);
+        SetWindowTextW(controls[ID_PROFILE_NAME], L"");
+        break;
+    }
+    case ID_PROFILE_UNLOCK: { // a second save with everything open; the one it is made from stays as it is
+        SYSTEMTIME t;
+        if (!last_saved(picked, t)) {
+            MessageBoxW(window, (L"The save \"" + picked + L"\" has not been played yet. Start the game with it once and make "
+                                 L"your golfer, then come back here.").c_str(), kTitle, MB_ICONINFORMATION);
+            return;
+        }
+        if (text_of(ID_PROFILE_NAME).empty()) SetWindowTextW(controls[ID_PROFILE_NAME], L"All unlocked");
+        std::wstring name = typed_save_name();
+        if (name.empty()) return;
+        if (!copy_tree(save_dir(picked) / L"savedata", save_dir(name) / L"savedata") || !mark_unlocked(name)) {
+            MessageBoxW(window, L"Copying the save failed.", kTitle, MB_ICONERROR);
+            return;
+        }
+        set_pref("save", utf8(name));
         SetWindowTextW(controls[ID_PROFILE_NAME], L"");
         break;
     }
@@ -2234,14 +2397,7 @@ void update_option_states() {
     std::error_code ec;
     const bool streamline = fs::exists(root / L"sl.interposer.dll", ec);
     EnableWindow(controls[ID_FRAMEGEN], streamline && !low);
-    std::wstring note = L"Changes are saved at once and used from the next start of the game. "; // three lines at most
-    if (low) note += L"Low graphics is on: the game draws a 720-line scene in PS4 Pro mode (60 FPS mode kept) with SMAA, HD textures, extra "
-                     L"filtering and frame generation off. Your own choices for those return when you turn it off.";
-    else if (!pro) note += L"Console mode PS4 runs the game as on a base PS4: 30 FPS and its own 1080p size. Pick PS4 Pro for "
-                      L"60 FPS mode and render resolution.";
-    else note += L"While playing, press F10 (or hold Options for 2 seconds) for the game's Display Settings, where window, VSync, "
-                 L"render resolution up to 3200 x 1800 and the picture options change at once.";
-    SetWindowTextW(controls[ID_DISPLAY_NOTE], note.c_str());
+    show_note(note_id);
     if (!streamline) SetWindowTextW(controls[ID_FRAMEGEN], L"Frame generation (NVIDIA DLSS): not included in this copy");
 }
 
@@ -2282,6 +2438,8 @@ void load_option_controls() {
     check(ID_SWAP, settings.get("pad_swap_cross_circle", "0") == "1");
     check(ID_INTRO, setting_on("skip_intro", true));
     check(ID_TITLE_BACK, setting_on("title_back_exits", true));
+    check(ID_PADBACK, setting_on("pad_in_background", true));
+    check(ID_PRACTICE, setting_on("practice_mode", false));
     fill_combo(ID_MISSFLASH, miss_flash_modes, settings.get("miss_shot_flash", "0") == "1" ? "1" : "0");
     fill_combo(ID_COLLAB, collab_modes, settings.get("collab_items", "unlocked"));
     std::string language = settings.get("language", "english");
@@ -2338,6 +2496,8 @@ bool option_command(int id, int code) {
     case ID_SWAP: toggle("pad_swap_cross_circle"); break;
     case ID_INTRO: toggle("skip_intro"); break;
     case ID_TITLE_BACK: toggle("title_back_exits"); break;
+    case ID_PADBACK: toggle("pad_in_background"); break;
+    case ID_PRACTICE: toggle("practice_mode"); break;
     case ID_MISSFLASH: pick("miss_shot_flash", miss_flash_modes); break;
     case ID_COLLAB: pick("collab_items", collab_modes); break;
     case ID_LANGUAGE: pick("language", languages); break;
@@ -2374,6 +2534,11 @@ void create_controls() {
     // settings.ini language: the game's text and voices, from the next start.
     add(PagePlay, L"STATIC", L"Language", SS_LEFT, 30, 334, 90, 22);
     add(PagePlay, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 110, 330, 180, 200, ID_LANGUAGE);
+    auto note_area = [&](int page, int y, const wchar_t* idle) { // a line, the setting's name, three lines of text
+        add(page, L"STATIC", L"", SS_ETCHEDHORZ, 30, y, 650, 2);
+        HWND title = add(page, L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 30, y + 8, 650, 18, 0, bold_font);
+        note_areas[page] = {title, add(page, L"STATIC", idle, SS_LEFT | SS_NOPREFIX, 30, y + 27, 650, 50), idle};
+    };
     // Saves
     add(PageSaves, L"STATIC", L"Saves: each has its own golfer and progress. The game uses the one marked [in use].",
         SS_LEFT, 30, 50, 580, 20);
@@ -2388,12 +2553,13 @@ void create_controls() {
     add(PageSaves, L"BUTTON", L"New empty save", BS_PUSHBUTTON | WS_TABSTOP, 280, 256, 120, 28, ID_PROFILE_NEW);
     add(PageSaves, L"BUTTON", L"Copy selected", BS_PUSHBUTTON | WS_TABSTOP, 406, 256, 100, 28, ID_PROFILE_COPY);
     add(PageSaves, L"BUTTON", L"Rename", BS_PUSHBUTTON | WS_TABSTOP, 512, 256, 98, 28, ID_PROFILE_RENAME);
-    add(PageSaves, L"STATIC", L"", SS_LEFT, 30, 296, 580, 36, ID_PROFILE_STATUS);
+    add(PageSaves, L"BUTTON", L"Copy selected, with everything unlocked", BS_PUSHBUTTON | WS_TABSTOP, 280, 290, 330, 28, ID_PROFILE_UNLOCK);
+    add(PageSaves, L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 30, 321, 650, 18, ID_PROFILE_STATUS);
     // settings.ini collab_items: the tie-in outfits no add-on grants (src/runtime_game.c, runtime_collab.c).
-    add(PageSaves, L"STATIC", L"Collab outfits and cups", SS_LEFT, 30, 342, 165, 22);
+    note_labels[add(PageSaves, L"STATIC", L"Collab outfits and cups", SS_LEFT, 30, 342, 165, 22)] = ID_COLLAB;
     add(PageSaves, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 200, 338, 300, 200, ID_COLLAB);
-    add(PageSaves, L"STATIC", L"Back up copies a save to data\\backups. Saves stay in data\\save (Main) and data\\saves.",
-        SS_LEFT, 30, 376, 580, 40);
+    note_area(PageSaves, 372, L"Point at a button to see what it does. Every save keeps its own progress; display and "
+                              L"texture settings are shared. Main is in data\\save, the other saves are in data\\saves.");
     // Trophies
     add(PageTrophies, L"STATIC", L"", SS_LEFT, 30, 50, 580, 22, ID_TROPHY_STATUS);
     add(PageTrophies, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOSEL | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT, 30, 78, 580, 270, ID_TROPHY_LIST);
@@ -2422,7 +2588,7 @@ void create_controls() {
     // Display
     const DWORD combo = CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
     auto row = [&](int page, const wchar_t* label, int y, int id) {
-        add(page, L"STATIC", label, SS_LEFT, 30, y + 4, 200, 22);
+        note_labels[add(page, L"STATIC", label, SS_LEFT, 30, y + 4, 200, 22)] = id;
         add(page, WC_COMBOBOXW, L"", combo, 240, y, 320, 300, id);
     };
     row(PageDisplay, L"Window mode", 50, ID_WINDOW);
@@ -2430,23 +2596,22 @@ void create_controls() {
     row(PageDisplay, L"Monitor", 112, ID_MONITOR);
     row(PageDisplay, L"Console mode", 143, ID_PRO);
     row(PageDisplay, L"Render resolution", 174, ID_RENDER);
-    add(PageDisplay, L"STATIC", L"The size the game draws its scenes at, scaled to the window. Higher is sharper and needs a faster "
-                                L"GPU; at 3840 x 2160 some course flyovers drop below 60 FPS.",
-        SS_LEFT, 240, 202, 440, 34);
-    row(PageDisplay, L"VSync", 238, ID_VSYNC);
+    row(PageDisplay, L"VSync", 205, ID_VSYNC);
     // settings.ini miss_shot_flash: the game's inverted full-screen flash on a missed swing (gpu/shim/resogun_miss_flash.h).
-    row(PageDisplay, L"Miss-shot flash", 269, ID_MISSFLASH);
+    row(PageDisplay, L"Miss-shot flash", 236, ID_MISSFLASH);
     // settings.ini low_latency: a finished frame goes to the display at once, not at the next vblank tick (videoout/driver.cpp).
     add(PageDisplay, L"BUTTON", L"Low latency (each frame reaches the screen about 15 ms sooner, for snappier controls)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 297, 640, 22, ID_LOWLAT);
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 268, 640, 22, ID_LOWLAT);
     // settings.ini responsive_shot_bar: the shot bar's pictures up to two refreshes sooner (src/runtime_game.c, golf_present).
     add(PageDisplay, L"BUTTON", L"More responsive shot bar (its marker is shown up to 33 ms sooner; your timing may need to adjust)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 320, 640, 22, ID_RESPONSIVEBAR);
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 292, 640, 22, ID_RESPONSIVEBAR);
     // settings.ini low_graphics: the preset for weak PCs (gpu/shim/resogun_settings.h LowGraphicsPreset).
-    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 343, 640, 22, ID_LOWGFX);
+    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 316, 640, 22, ID_LOWGFX);
     add(PageDisplay, L"BUTTON", L"60 FPS mode (the game's frame rate priority, held on in every scene)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 366, 640, 22, ID_SIXTY);
-    add(PageDisplay, L"STATIC", L"", SS_LEFT, 30, 391, 650, 62, ID_DISPLAY_NOTE);
+        30, 340, 640, 22, ID_SIXTY);
+    note_area(PageDisplay, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
+                                L"game. While playing, F10 (or holding Options for 2 seconds) opens the game's Display Settings, where most "
+                                L"of these change at once.");
 
     // Graphics
     add(PageGraphics, L"BUTTON", L"Anti-aliasing (SMAA 1x at the render size)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 50, 640, 22, ID_SMAA);
@@ -2466,35 +2631,30 @@ void create_controls() {
     // settings.ini shader_pop_in: draw late instead of pausing for shaders still building (vk_rasterizer.cpp).
     add(PageGraphics, L"BUTTON", L"Fewer pauses for shaders not prepared (objects may pop in late)", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 296, 640, 22, ID_POPIN);
-    add(PageGraphics, L"STATIC",
-        L"SMAA smooths jagged edges; off keeps the game's own look. Anisotropic filtering keeps fairways and greens sharp "
-        L"at a slant. High-res texture detail picks sharper texture levels above 1080 lines and can add a little shimmer. "
-        L"Frame generation adds a generated frame between each two of the game's, for up to twice the frames on a high "
-        L"refresh rate display; fast-moving objects can smear. HDR and turning frame generation on apply at the next "
-        L"start; the rest also change in the game's Display Settings (F10). Preparing builds the game's shaders before "
-        L"the first start and after a graphics driver update; Rebuild shaders does it again, for when something is "
-        L"drawn wrong. A shader that was not prepared makes the game pause the first time it is drawn; Fewer pauses "
-        L"draws those objects late instead. Both apply at the next start.",
-        SS_LEFT, 30, 324, 650, 126, ID_GRAPHICS_NOTE);
+    note_area(PageGraphics, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
+                                 L"game. While playing, F10 (or holding Options for 2 seconds) opens the game's Display Settings, where most "
+                                 L"of these change at once.");
 
     // Sound & controls
     row(PageControls, L"Master volume", 50, ID_VOLUME);
     row(PageControls, L"Speakers", 84, ID_SPEAKERS);
-    add(PageControls, L"STATIC", L"Controller", SS_LEFT, 30, 124, 300, 22, 0, big_font);
-    row(PageControls, L"Stick dead zone", 152, ID_DEADZONE);
-    row(PageControls, L"Stick outer zone", 186, ID_OUTER);
-    row(PageControls, L"L2 / R2 press point", 220, ID_TRIGGER);
-    row(PageControls, L"Rumble", 254, ID_RUMBLE);
-    add(PageControls, L"BUTTON", L"Swap Cross and Circle", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 288, 300, 22, ID_SWAP);
-    add(PageControls, L"BUTTON", L"Skip the start-up logos", BS_AUTOCHECKBOX | WS_TABSTOP, 340, 288, 300, 22, ID_INTRO);
+    add(PageControls, L"STATIC", L"Controller", SS_LEFT, 30, 114, 300, 32, 0, big_font);
+    row(PageControls, L"Stick dead zone", 146, ID_DEADZONE);
+    row(PageControls, L"Stick outer zone", 177, ID_OUTER);
+    row(PageControls, L"L2 / R2 press point", 208, ID_TRIGGER);
+    row(PageControls, L"Rumble", 239, ID_RUMBLE);
+    add(PageControls, L"BUTTON", L"Swap Cross and Circle", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 271, 300, 22, ID_SWAP);
+    add(PageControls, L"BUTTON", L"Skip the start-up logos", BS_AUTOCHECKBOX | WS_TABSTOP, 340, 271, 300, 22, ID_INTRO);
     add(PageControls, L"BUTTON", L"Back on the title screen asks to close the game", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 316, 640, 22, ID_TITLE_BACK);
-    add(PageControls, L"STATIC",
-        L"A dead zone ignores small stick movement near the center (try 6% for a worn stick); the outer zone reads the "
-        L"stick's rim as full. Controller and sound settings apply at the next start. Keyboard keys are set with "
-        L"key_<button> lines in settings.ini.",
-        SS_LEFT, 30, 344, 500, 60);
-    add(PageControls, L"BUTTON", L"Open settings.ini", BS_PUSHBUTTON | WS_TABSTOP, 540, 350, 140, 28, ID_OPEN_SETTINGS);
+        30, 295, 640, 22, ID_TITLE_BACK);
+    add(PageControls, L"BUTTON", L"The controller keeps working while another window is active", BS_AUTOCHECKBOX | WS_TABSTOP,
+        30, 319, 500, 22, ID_PADBACK);
+    // settings.ini practice_mode: the game's own Training redo in the other offline modes (src/runtime_game.c).
+    add(PageControls, L"BUTTON", L"Practice mode: L3 + R3 together (or F7) takes your last shot again (never online)",
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 343, 500, 22, ID_PRACTICE);
+    note_area(PageControls, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
+                                 L"game.");
+    add(PageControls, L"BUTTON", L"Open settings.ini", BS_PUSHBUTTON | WS_TABSTOP, 540, 336, 140, 28, ID_OPEN_SETTINGS);
     // HD textures
     add(PageTextures, L"STATIC", L"HD textures are made on this PC from your own game: the game saves each texture it uses while you play, "
                       L"then Real-ESRGAN upscales them on your GPU into a pack the game loads instead.",
@@ -2582,7 +2742,7 @@ void on_command(int id, int code) {
         break;
     }
     case ID_SETUP: set_up_game(); break;
-    case ID_PROFILE_USE: case ID_PROFILE_NEW: case ID_PROFILE_COPY: case ID_PROFILE_RENAME:
+    case ID_PROFILE_USE: case ID_PROFILE_NEW: case ID_PROFILE_COPY: case ID_PROFILE_UNLOCK: case ID_PROFILE_RENAME:
     case ID_PROFILE_DELETE: case ID_PROFILE_BACKUP: case ID_PROFILE_OPEN:
         save_action(id);
         break;
@@ -2915,6 +3075,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     NONCLIENTMETRICSW metrics{sizeof metrics};
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0);
     font = CreateFontIndirectW(&metrics.lfMessageFont);
+    LOGFONTW bold = metrics.lfMessageFont;
+    bold.lfWeight = FW_SEMIBOLD;
+    bold_font = CreateFontIndirectW(&bold);
     LOGFONTW large = metrics.lfMessageFont;
     large.lfHeight = -MulDiv(16, dpi, 72);
     large.lfWeight = FW_SEMIBOLD;
@@ -2975,9 +3138,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (update_window && IsDialogMessageW(update_window, &msg)) continue;
-        if (IsDialogMessageW(window, &msg)) continue;
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        if (!IsDialogMessageW(window, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        follow_note(msg);
     }
     CoUninitialize();
     return 0;

@@ -63,9 +63,11 @@ void runtime_game_identify(const char *title_id, const char *app_version, const 
 static unsigned char *game_image;
 static int clock_unknown;
 static void cheats_sync(void);
+static void golf_practice_frame(void);
 void runtime_game_set_image(unsigned char *image) { game_image=image; }
 void runtime_game_frame_rate(void) {
     cheats_sync();
+    golf_practice_frame();
     /* The Cheats page holds the game here, before the frame is handed over: nothing moves until
      * it closes, and the presenter shows the last frame under it. Each frame is a fixed step of
      * the game's clock, so the game resumes where it was. */
@@ -948,6 +950,70 @@ int runtime_game_golf_early(unsigned char *image) {
     return 1;
 }
 
+/* Everybody's Golf 1.17, settings.ini practice_mode=1: F7, or L3 and R3 together, takes the last shot
+ * again. The game has the redo itself, for its Training mode: every entry to shot setup (round state 3)
+ * backs up the shooter's record, and Training's redo (0xe6635c) asks the round manager
+ * ([[0x2c99d30]+0x90]) for state 3 with the redo flag set, which restores that backup, strokes included,
+ * and puts the ball back. This makes the same four writes under the same guard (no request pending,
+ * +0x28c), once the ball is at rest (state +0x278 8 or 9); asked for earlier in the shot, it waits for
+ * that. Not in the online modes ([0x2c9a068]+0x2ec48 from 14 to 25): the others have seen the shot. Nor
+ * for the computer's golfers: the shooter's data ([[+0x1b0]+0x90]) has 0 at +0x34 for a person at this
+ * PC and 2 for the computer. Called on the game's thread at each flip. */
+#define GOLF_REDO 0xe66355u
+static int golf_practice_on;
+static void golf_practice_frame(void) {
+    static int was_down,wanted,told;
+    if (!golf_practice_on || !game_image) return;
+    const int down=runtime_pad_retry(),pressed=down && !was_down;
+    was_down=down;
+    unsigned char *manager,*round=NULL,*rules,*player,*data=NULL;
+    memcpy(&manager,game_image+0x2c99d30,sizeof manager);
+    if (manager) memcpy(&round,manager+0x90,sizeof round);
+    if (!round) { wanted=0; return; }
+    uint32_t state,mode=0,kind=0;
+    memcpy(&state,round+0x278,4);
+    memcpy(&rules,game_image+0x2c9a068,sizeof rules);
+    if (rules) memcpy(&mode,rules+0x2ec48,4);
+    memcpy(&player,round+0x1b0,sizeof player);
+    if (player) memcpy(&data,player+0x90,sizeof data);
+    if (data) memcpy(&kind,data+0x34,4);
+    const int online=mode>=14 && mode<=25,shot=state>=4 && state<=9 && data && !kind;
+    if (!shot) wanted=0; /* the next setup, or the hole is over: this shot's backup is gone */
+    if (pressed && online) resogun_gpu_notice("Practice mode: shots cannot be taken again online",3000);
+    if (online) { wanted=0; return; }
+    if (pressed && shot) wanted=1;
+    if (state==3 && !told) {
+        told=1;
+        resogun_gpu_notice("Practice mode: L3 + R3 (or F7) takes the last shot again",5000);
+    }
+    if (!wanted || (state!=8 && state!=9) || round[0x28c]) return;
+    const uint32_t setup=3;
+    round[0x3e6]=1;                 /* redo */
+    round[0x390]=0;
+    memcpy(round+0x27c,&setup,4);   /* requested state: shot setup */
+    round[0x28c]=1;                 /* request pending */
+    wanted=0;
+    resogun_gpu_notice("Practice mode: take that shot again",1500);
+    puts("Practice mode: the last shot is taken again");
+}
+int runtime_game_golf_practice(unsigned char *image) {
+    if (!clock_foreign || !resogun_practice_mode()) return 0;
+    static const unsigned char redo[44]={
+        0x48,0x8b,0x80,0x90,0x00,0x00,0x00,                 /* mov rax, [rax+0x90] */
+        0x80,0xb8,0x8c,0x02,0x00,0x00,0x00,                 /* cmp byte [rax+0x28c], 0 */
+        0x0f,0x85,0xbb,0x04,0x00,0x00,                      /* jne */
+        0xc6,0x80,0xe6,0x03,0x00,0x00,0x01,                 /* mov byte [rax+0x3e6], 1 */
+        0xc6,0x80,0x90,0x03,0x00,0x00,0x00,                 /* mov byte [rax+0x390], 0 */
+        0xc7,0x80,0x7c,0x02,0x00,0x00,0x03,0x00,0x00,0x00}; /* mov dword [rax+0x27c], 3 */
+    if (memcmp(image+GOLF_REDO,redo,sizeof redo)) {
+        puts("Practice mode: Training's redo is not where eboot 1.17 has it; practice_mode does nothing");
+        return 0;
+    }
+    golf_practice_on=1;
+    puts("Practice mode: on; F7, or L3 and R3 together, takes the last shot again (settings.ini practice_mode)");
+    return 1;
+}
+
 /* Everybody's Golf 1.17: the collaboration outfits of Japanese tie-ins (Level-5 20th anniversary,
  * Final Fantasy 30th anniversary, Atelier Lydie & Suelle, Famitsu) are in the installed game but
  * no add-on grants them: they came through events, campaign codes and shop windows that are gone.
@@ -991,42 +1057,117 @@ const uint16_t *runtime_game_golf_collab_list(size_t *count) {
 static unsigned char *golf_collab_image;
 static unsigned golf_collab_given;
 
-/* The item index's record node for savedataID `id`, walked in order as the update does, or NULL. */
+/* The item index's trees, walked in order as the update does. The first node of tree t, or NULL. */
+static unsigned char *golf_item_first(unsigned char *trees, int t) {
+    unsigned char *header,*node;
+    memcpy(&header,trees+t*24+8,sizeof(header));
+    if (!header) return NULL;
+    memcpy(&node,header,sizeof(node)); /* leftmost */
+    return node && node!=header ? node : NULL;
+}
+/* The node after this one, or NULL after the tree's last. */
+static unsigned char *golf_item_next(unsigned char *node) {
+    unsigned char *next,*link;
+    memcpy(&next,node+0x10,sizeof(next)); /* right */
+    if (!next[0x19]) {
+        for (memcpy(&link,next,sizeof(link)); !link[0x19]; memcpy(&link,next,sizeof(link))) next=link;
+    } else {
+        memcpy(&next,node+8,sizeof(next)); /* up while coming from the right */
+        while (!next[0x19]) {
+            memcpy(&link,next+0x10,sizeof(link));
+            if (link!=node) break;
+            node=next;
+            memcpy(&next,node+8,sizeof(next));
+        }
+    }
+    return next[0x19] ? NULL : next; /* the header is the nil node */
+}
+/* The record node for savedataID `id`, or NULL. */
 static unsigned char *golf_collab_find(unsigned char *trees, uint32_t id) {
     for (int t=0;t<42;++t) {
-        unsigned char *header,*node;
-        memcpy(&header,trees+t*24+8,sizeof(header));
-        if (!header) continue;
-        memcpy(&node,header,sizeof(node)); /* leftmost */
-        for (unsigned guard=0; node && node!=header && guard<100000; ++guard) {
+        unsigned guard=0;
+        for (unsigned char *node=golf_item_first(trees,t); node && guard<100000; node=golf_item_next(node),++guard) {
             uint32_t key;
             memcpy(&key,node+0x24,4);
             if (key==id) return node;
-            unsigned char *next,*link;
-            memcpy(&next,node+0x10,sizeof(next)); /* right */
-            if (!next[0x19]) {
-                for (memcpy(&link,next,sizeof(link)); !link[0x19]; memcpy(&link,next,sizeof(link))) next=link;
-            } else {
-                memcpy(&next,node+8,sizeof(next)); /* up while coming from the right */
-                while (!next[0x19]) {
-                    memcpy(&link,next+0x10,sizeof(link));
-                    if (link!=node) break;
-                    node=next;
-                    memcpy(&next,node+8,sizeof(next));
-                }
-            }
-            node=next;
         }
     }
     return NULL;
 }
 
+/* A save made with the launcher's "Copy, all unlocked" has the file unlock-everything.txt beside its
+ * savedata. Each time such a save has been loaded (the update runs once before that too, on an empty save
+ * object, and then does the same to that one), everything the game opens as you play is opened in
+ * the save object, with the values the game itself writes: the state bytes (0 locked, 3 new, 4 seen) of
+ * the story courses, tees, shot skills, activities and every item of the item index, and the rivals of
+ * all seven ranks as beaten, which is what the game goes by for the rest. Left out: eleven outfit parts
+ * whose model or texture the game does not have (see golf_collab_items). Other saves are not touched. */
+static int golf_unlock_on;
+static void golf_open(unsigned char *state, unsigned *count) {
+    if (*state==3 || *state==4) return;
+    *state=3;
+    ++*count;
+}
+static void golf_unlock(unsigned char *save, unsigned char *trees) {
+    static const uint16_t broken[]={8980,9120,9121,9122,9123,9125,9126,9127,9130,9131,9132};
+    unsigned opened=0,items=0,rivals=0;
+    for (int c=1;c<=5;++c) { /* story courses, front and back nine; the others come with the add-ons */
+        golf_open(save+0x6c00+c*0xc2,&opened);
+        golf_open(save+0x6c41+c*0xc2,&opened);
+    }
+    golf_open(save+0x7c2b,&opened); /* long and championship tees */
+    golf_open(save+0x7c6c,&opened);
+    for (int i=0;i<7;++i) if (i!=4) golf_open(save+0x7cad+i*0x41,&opened); /* shot skills; nothing in the game opens the fifth */
+    for (int i=0;i<5;++i) golf_open(save+0x7e74+i*0x41,&opened); /* cart, fishing, swimming and theirs */
+    if (save[0x294839]==0xff) save[0x294839]=0;
+    for (int t=0;t<42;++t) {
+        unsigned guard=0;
+        for (unsigned char *node=golf_item_first(trees,t); node && guard<100000; node=golf_item_next(node),++guard) {
+            uint32_t id;
+            memcpy(&id,node+0x24,4);
+            int skip=id>=30000;
+            for (size_t i=0;i<sizeof(broken)/sizeof(broken[0]);++i) skip|=id==broken[i];
+            if (!skip) golf_open(save+GOLF_COLLAB_OWNED+(size_t)id*0x44,&items);
+        }
+    }
+    const float tank=100.0f; /* the largest of the fuel tanks, all owned now */
+    memcpy(save+0xfa0fe4,&tank,4);
+    for (int rank=0;rank<7;++rank) {
+        const uint32_t all=rank<6 ? 7u : 0x3ffffu;
+        uint32_t beaten; uint16_t count;
+        memcpy(&beaten,save+0x5da4+rank*4,4);
+        const unsigned more=(unsigned)__builtin_popcount(all & ~beaten);
+        beaten|=all;
+        memcpy(save+0x5da4+rank*4,&beaten,4);
+        memcpy(&count,save+0x5dd8+rank*2,2);
+        count=(uint16_t)(count+more);
+        memcpy(save+0x5dd8+rank*2,&count,2);
+        rivals+=more;
+    }
+    if (rivals) {
+        uint16_t total; memcpy(&total,save+0x5da0,2);
+        total=(uint16_t)(total+rivals>0x140 ? 0x140 : total+rivals);
+        memcpy(save+0x5da0,&total,2);
+        save[0x5dd4]=(unsigned char)(save[0x5dd4]+rivals>99 ? 99 : save[0x5dd4]+rivals);
+        if (save[0x5df8]<6) save[0x5df8]=6;             /* the rank */
+        save[0x5d9c]=save[0x5d9d]=save[0x5dd0]=0;       /* no rival waiting */
+        memset(save+0x5dec,0,4); memset(save+0x6bb0,0,4);
+        save[0x6b7c]|=4;
+        memcpy(save+0x6ba8,save+0x5df0,8);
+    }
+    if (opened || items || rivals)
+        printf("Unlocked save: opened %u courses, tees, skills and activities, %u items and %u rivals\n",opened,items,rivals);
+}
+
+static int golf_collab_on;
 /* Called by the stub at the entitlement update's entry, on the game's thread. */
 static ABI void golf_collab_grant(void) {
     unsigned char *image=golf_collab_image,*trees,*save;
     memcpy(&trees,image+GOLF_COLLAB_ITEMS,sizeof(trees));
     memcpy(&save,image+GOLF_COLLAB_SAVE,sizeof(save));
     if (!trees || !save) return;
+    if (golf_unlock_on) golf_unlock(save,trees);
+    if (!golf_collab_on) return;
     unsigned char (ABI *grant)(void *,uint32_t,uint32_t)=(unsigned char (ABI *)(void *,uint32_t,uint32_t))(void *)(image+GOLF_COLLAB_GRANT);
     unsigned given=0,missing=0;
     for (size_t i=0;i<sizeof(golf_collab_items)/sizeof(golf_collab_items[0]);++i) {
@@ -1047,13 +1188,17 @@ static ABI void golf_collab_grant(void) {
 int runtime_game_golf_collab(unsigned char *image) {
     const char *mode=getenv("GOLF_ENTITLEMENTS");
     if (!clock_foreign) return 0;
-    const int setting=mode && !strcmp(mode,"original") ? 0 : resogun_collab_items();
-    if (setting!=1) {
+    const int original=mode && !strcmp(mode,"original"), setting=original ? 0 : resogun_collab_items();
+    char marker[600]; FILE *f=NULL;
+    if (!original && (size_t)snprintf(marker,sizeof marker,"%s/unlock-everything.txt",runtime_file_user_dir())<sizeof marker) f=fopen(marker,"r");
+    if (f) { golf_unlock_on=1; fclose(f); }
+    golf_collab_on=setting==1;
+    if (!golf_collab_on) {
         puts(setting==2 ? "Collab items: collab_items=earn: the tie-in parts are sold in the shop, not granted"
              : setting==3 ? "Collab items: collab_items=classic: the tie-in parts are won in the collab cups or bought in the shop"
              : setting==4 ? "Collab items: collab_items=hardcore: the tie-in parts are won in the collab cups or bought in the shop"
                           : "Collab items: original: the tie-in parts stay locked (collab_items=original or GOLF_ENTITLEMENTS=original)");
-        return 0;
+        if (!golf_unlock_on) return 0;
     }
     /* push rbp; mov rbp,rsp; push r15,r14,r13,r12,rbx; sub rsp,0xa8: 20 bytes, none rip-relative */
     static const unsigned char prologue[20]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
@@ -1085,7 +1230,8 @@ int runtime_game_golf_collab(unsigned char *image) {
     site[0]=0xff; site[1]=0x25; memset(site+2,0,4);         /* jmp [rip]: the stub */
     memcpy(site+6,&to,8);
     memset(site+14,0x90,sizeof prologue-14);
-    printf("Collab items: collab_items=unlocked: %u tie-in outfit parts are granted with the add-ons\n",
-           (unsigned)(sizeof(golf_collab_items)/sizeof(golf_collab_items[0])));
+    if (golf_collab_on) printf("Collab items: collab_items=unlocked: %u tie-in outfit parts are granted with the add-ons\n",
+                               (unsigned)(sizeof(golf_collab_items)/sizeof(golf_collab_items[0])));
+    if (golf_unlock_on) puts("Unlocked save: everything is opened once it has loaded (unlock-everything.txt)");
     return 1;
 }

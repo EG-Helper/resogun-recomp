@@ -118,6 +118,7 @@ static void note_call(int kind, uint64_t start) {
 static uint8_t axis(int16_t v) { int x=(v+32768)>>8; return (uint8_t)(x<0 ? 0 : x>255 ? 255 : x); }
 /* settings.ini pad_* keys (pad_config_load); defaults keep the raw SDL stick/trigger feel. */
 static int cfg_deadzone=0;          /* pad_deadzone: percent of stick travel ignored around center */
+static int cfg_background=1;        /* pad_in_background: gamepads count while another window has the focus */
 static int cfg_outer=0;             /* pad_outer_zone: percent at the rim that reads as full */
 static int cfg_trigger=30;          /* pad_trigger_threshold: 0..255, where L2/R2 count as pressed */
 static int cfg_rumble=100;          /* rumble_strength: percent */
@@ -522,6 +523,14 @@ static void read_inject(void) {
             printf("Runtime: pad file: user %d buttons 0x%x sticks %d %d %d %d\n",u+1,next[u].buttons,k[0],k[1],k[2],k[3]);
     }
 }
+/* Practice mode's retry (runtime_game.c): F7, or both sticks pressed in on user 1's pad. */
+int runtime_pad_retry(void) {
+    const bool *k=sdl_ready>0 ? SDL_GetKeyboardState(NULL) : NULL;
+    pthread_mutex_lock(&host_lock);
+    const uint32_t buttons=host_sample[0].buttons|injected[0].buttons;
+    pthread_mutex_unlock(&host_lock);
+    return (k && k[SDL_SCANCODE_F7]) || (buttons & (BTN_L3|BTN_R3))==(BTN_L3|BTN_R3);
+}
 /* RESOGUN_PAD_RECORD=<file>: records the pad state the guest receives (after the keyboard, gamepad,
  * RESOGUN_PAD_FILE and the title-screen presses), starting at user 1's first read; F9 stops it and
  * starts a new one. RESOGUN_PAD_REPLAY=<file> plays such a recording back from user 1's first read
@@ -730,7 +739,8 @@ static void sample(PadData *d, int slot) {
  *                              "Left Shift", "Return", "F5"); <button> is any name in ps_names
  *                              (cross circle square triangle l1 r1 l2 r2 l3 r3 options touchpad
  *                              up down left right, lstick_up.. rstick_right). "none" unbinds.
- *   pad_deadzone, pad_outer_zone, pad_trigger_threshold, rumble_strength, pad_swap_cross_circle.
+ *   pad_deadzone, pad_outer_zone, pad_trigger_threshold, rumble_strength, pad_swap_cross_circle,
+ *   pad_in_background.
  * The environment variable is the key upper-cased (RESOGUN_KEY_CROSS, RESOGUN_PAD_DEADZONE). */
 static const char *cfg_value(const char *key, char *buf, size_t n, FILE *f) {
     char env[96]="RESOGUN_"; size_t e=strlen(env);
@@ -770,6 +780,10 @@ static void pad_config_load(void) {
     cfg_trigger=cfg_int("pad_trigger_threshold",cfg_trigger,1,254,f);
     cfg_rumble=cfg_int("rumble_strength",cfg_rumble,0,100,f);
     cfg_swap_face=cfg_int("pad_swap_cross_circle",0,0,1,f);
+    cfg_background=cfg_int("pad_in_background",cfg_background,0,1,f);
+    /* SDL drops gamepad input while none of the program's windows has the focus unless told otherwise.
+     * The keyboard always needs the focus. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,cfg_background ? "1" : "0");
     for (size_t a=0;a<sizeof(ps_names)/sizeof(ps_names[0]);++a) {
         char key[48], buf[160];
         snprintf(key,sizeof(key),"key_%s",ps_names[a].name);
