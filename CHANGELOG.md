@@ -5,6 +5,10 @@ Each release's section becomes the text of its GitHub release (`tools/release_no
 without one does not publish. Keep each entry on one line: GitHub shows a line break in release
 text as a break. Sections from v0.15 down are from the Resogun runner this port is built on.
 
+## Unreleased
+
+- Fixed a flash of a single picture, mostly seen on the first visit to the lobby after a start: part of the scene went dark, or things behind a building showed through it
+
 ## v0.1.14
 
 - Much smoother first rounds: before the first start the game now prepares its shaders, once, from your own game files, behind a progress bar. Until now it paused for each new shader while you played. On three holes with empty shader folders those pauses came to 57 seconds in all and are now 7 on a Ryzen 7 9800X3D with a GeForce RTX 5070 Ti, and went from 256 seconds to 6 on a Ryzen 7 3700X with an RTX 2070 Super. Preparing took 1.5 and 2.5 minutes on those PCs, and almost 7 on the second one when held to 3 processor threads; it also uses fewer threads when memory is short. It needs about 130 MB on disk. Esc or Circle (B) starts the game at once and leaves the rest for the next start. You see it once after updating to this version, and again after a graphics driver update, a change to the game files or a later version that changes the shaders. To turn it off, untick Prepare shaders before the first start on the launcher's Graphics tab (`settings.ini`: `prepare_shaders=0`)

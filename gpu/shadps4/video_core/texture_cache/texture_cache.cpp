@@ -1579,14 +1579,12 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
 
     // Register meta data for this color buffer
     if (desc.info.meta_info.cmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.cmask_addr,
-                              MetaDataInfo{.type = MetaType::CMask});
+        OwnMeta(image, desc.info.meta_info.cmask_addr, {.type = MetaType::CMask});
         image.info.meta_info.cmask_addr = desc.info.meta_info.cmask_addr;
     }
 
     if (desc.info.meta_info.fmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.fmask_addr,
-                              MetaDataInfo{.type = MetaType::FMask});
+        OwnMeta(image, desc.info.meta_info.fmask_addr, {.type = MetaType::FMask});
         image.info.meta_info.fmask_addr = desc.info.meta_info.fmask_addr;
     }
 
@@ -1601,9 +1599,8 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
 
     // Register meta data for this depth buffer
     if (desc.info.meta_info.htile_addr) {
-        surface_metas.emplace(desc.info.meta_info.htile_addr,
-                              MetaDataInfo{.type = MetaType::HTile,
-                                           .clear_mask = image.info.meta_info.htile_clear_mask});
+        OwnMeta(image, desc.info.meta_info.htile_addr,
+                {.type = MetaType::HTile, .clear_mask = image.info.meta_info.htile_clear_mask});
         image.info.meta_info.htile_addr = desc.info.meta_info.htile_addr;
     }
 
@@ -2126,6 +2123,21 @@ void TextureCache::TouchImage(const Image& image) {
     lru_cache.Touch(image.lru_id, gc_tick);
 }
 
+void TextureCache::OwnMeta(const Image& image, VAddr address, MetaDataInfo info) {
+    const auto [it, is_new] = surface_metas.emplace(address, info);
+    it.value().owner = image.image_uid;
+}
+
+void TextureCache::DropMeta(const Image& image, VAddr address) {
+    // resogun: evicting an image unused for a minute dropped the record of the scene's depth
+    // buffer at the same address. Its next pass registered it anew, as cleared, and wiped the
+    // depth halfway through a frame: one frame with dark or see-through parts, seen in the lobby.
+    const auto it = surface_metas.find(address);
+    if (it != surface_metas.end() && it->second.owner == image.image_uid) {
+        surface_metas.erase(it);
+    }
+}
+
 void TextureCache::DeleteImage(ImageId image_id) {
     Image& image = slot_images[image_id];
     // resogun: only this image's bytes. FreeImage resolved its own copies; with ExactReadbackWaits,
@@ -2158,13 +2170,13 @@ void TextureCache::DeleteImage(ImageId image_id) {
     // Remove any registered meta areas.
     const auto& meta_info = image.info.meta_info;
     if (meta_info.cmask_addr) {
-        surface_metas.erase(meta_info.cmask_addr);
+        DropMeta(image, meta_info.cmask_addr);
     }
     if (meta_info.fmask_addr) {
-        surface_metas.erase(meta_info.fmask_addr);
+        DropMeta(image, meta_info.fmask_addr);
     }
     if (meta_info.htile_addr) {
-        surface_metas.erase(meta_info.htile_addr);
+        DropMeta(image, meta_info.htile_addr);
     }
 
     {

@@ -637,8 +637,15 @@ private:
     struct MetaDataInfo {
         MetaType type;
         s32 clear_mask = -1;
+        u64 owner = 0; ///< resogun: uid of the image last drawn to with it
     };
     tsl::robin_map<VAddr, MetaDataInfo> surface_metas;
+
+    /// resogun: registers the metadata of a target about to be drawn to (a new one counts as
+    /// cleared), and drops it again with the image, unless another image has used it since: guest
+    /// memory is reused, so an old image can share its metadata address with a live target.
+    void OwnMeta(const Image& image, VAddr address, MetaDataInfo info);
+    void DropMeta(const Image& image, VAddr address);
 };
 
 } // namespace VideoCore
