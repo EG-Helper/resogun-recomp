@@ -7,7 +7,8 @@
  * Everybody's Golf shows a press in the second picture it submits after the read; the first was made
  * before it. That holds in both of its modes, checked on the pictures themselves: at the shot bar it
  * reads its pad and draws 60 times a second; elsewhere it reads 30 times a second, and a second thread
- * submits a picture in between.
+ * submits a picture in between. A picture the shot bar sends a round early (runtime_game.c, golf_present)
+ * is the first one after its read instead.
  * The display's next refresh comes after that: videoout/driver.cpp adds it to the line where the driver
  * can tell. Not in it: the keyboard's own delay and the display itself. Presses only the port makes
  * (skip_intro) are not measured. */
@@ -76,6 +77,14 @@ unsigned runtime_press_submit(uint64_t us) {
     }
     pthread_mutex_unlock(&press_lock);
     return id;
+}
+
+/* The next picture was made from the last read: there is none from before it left to submit. */
+void runtime_press_early(void) {
+    if (atomic_load(&press_state)!=PRESS_READ) return;
+    pthread_mutex_lock(&press_lock);
+    if (atomic_load(&press_state)==PRESS_READ && !press.pictures) press.pictures=1;
+    pthread_mutex_unlock(&press_lock);
 }
 
 /* Present thread, after each of the game's pictures went to the display. Returns 1 with the line to

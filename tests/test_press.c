@@ -85,6 +85,25 @@ int main(void) {
 
     const uint64_t a=runtime_press_now(), b=runtime_press_now();
     assert(a && b>=a);
+    /* A picture the shot bar sends early is the first after its read, not the second. */
+    runtime_press_read(0,20*S);
+    runtime_press_down(20*S+10000);
+    runtime_press_early();                   /* not read yet: nothing changes */
+    runtime_press_read(1,20*S+16700);
+    runtime_press_early();
+    runtime_press_early();                   /* once a round, whatever happens in it */
+    const unsigned soon=runtime_press_submit(20*S+18400);
+    assert(soon && !runtime_press_submit(20*S+35000));
+    assert(runtime_press_shown(soon,20*S+20300,0,line,sizeof line));
+    puts(line);
+    assert(strstr(line,"Press: 10.3 ms") && strstr(line,"1.7 until it sent"));
+    /* The round before it left one to send: the second again. */
+    runtime_press_read(0,21*S);
+    runtime_press_down(21*S+10000);
+    runtime_press_read(1,21*S+16700);
+    assert(!runtime_press_submit(21*S+17900));
+    runtime_press_early();
+    assert(runtime_press_submit(21*S+34000));
     puts("press: ok");
     return 0;
 }

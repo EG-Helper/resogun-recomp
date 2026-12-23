@@ -868,13 +868,16 @@ void Presenter::PresentLoadingFrame() {
     if (window.IsMinimized() || window.GetWidth() <= 0 || window.GetHeight() <= 0) {
         return;
     }
-    swapchain.UpdateVsync();
+    if (swapchain.SettingsChanged()) {
+        present_scheduler.Finish(); // as RemakeSwapchain
+        swapchain.UpdateVsync();
+    }
     if (window.GetWidth() != swapchain.GetWidth() || window.GetHeight() != swapchain.GetHeight()) {
-        swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        RemakeSwapchain();
     }
     if (!swapchain.AcquireNextImage()) {
         if (!window.IsMinimized() && window.GetWidth() > 0 && window.GetHeight() > 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
+            RemakeSwapchain();
         }
         if (!swapchain.AcquireNextImage()) {
             return;
@@ -919,18 +922,30 @@ void Presenter::PresentLoadingFrame() {
     info.AddWait(swapchain.GetImageAcquiredSemaphore());
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     present_scheduler.Flush(info);
+    bool presented;
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
         ResogunStreamline::PresentStart();
-        const bool presented = swapchain.Present();
+        presented = swapchain.Present();
         ResogunStreamline::PresentEnd();
-        if (!presented && !window.IsMinimized() && window.GetWidth() > 0 &&
-            window.GetHeight() > 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
-        }
+    }
+    if (!presented && !window.IsMinimized() && window.GetWidth() > 0 && window.GetHeight() > 0) {
+        RemakeSwapchain();
     }
     // A few frames a second during start-up: waiting keeps semaphores and the swapchain simple.
     present_scheduler.Finish();
+}
+
+// resogun: the swapchain anew. The pictures sent to the old one are finished first: Swapchain::Destroy keeps
+// other threads from submitting while it waits, and a picture may wait for drawing not submitted yet.
+void Presenter::RemakeSwapchain() {
+    present_scheduler.Finish();
+    swapchain.Recreate(window.GetWidth(), window.GetHeight());
+}
+
+bool Presenter::WaitDrawn(vk::Semaphore ready, u64 tick, std::chrono::nanoseconds timeout) const {
+    const vk::SemaphoreWaitInfo info{.semaphoreCount = 1, .pSemaphores = &ready, .pValues = &tick};
+    return instance.GetDevice().waitSemaphores(info, u64(timeout.count())) == vk::Result::eSuccess;
 }
 
 bool Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame) {
@@ -952,14 +967,17 @@ bool Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
 
     // Recreate the swapchain if the window was resized.
-    swapchain.UpdateVsync();
+    if (swapchain.SettingsChanged()) {
+        present_scheduler.Finish(); // as RemakeSwapchain
+        swapchain.UpdateVsync();
+    }
     if (window.GetWidth() != swapchain.GetWidth() || window.GetHeight() != swapchain.GetHeight()) {
-        swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        RemakeSwapchain();
     }
 
     if (!swapchain.AcquireNextImage()) {
         if (!window.IsMinimized() && window.GetWidth() > 0 && window.GetHeight() > 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
+            RemakeSwapchain();
         }
         if (!swapchain.AcquireNextImage()) {
             // User resizes the window too fast and GPU can't keep up. Skip this frame.
@@ -1132,14 +1150,15 @@ bool Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     scheduler.Flush(info);
 
     // Present to swapchain.
+    bool presented;
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
         ResogunStreamline::PresentStart();
-        const bool presented = swapchain.Present();
+        presented = swapchain.Present();
         ResogunStreamline::PresentEnd();
-        if (!presented && !window.IsMinimized() && window.GetWidth() > 0 && window.GetHeight() > 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
-        }
+    }
+    if (!presented && !window.IsMinimized() && window.GetWidth() > 0 && window.GetHeight() > 0) {
+        RemakeSwapchain();
     }
     ResogunStreamline::LogStats();
 

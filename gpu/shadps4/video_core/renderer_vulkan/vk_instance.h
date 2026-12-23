@@ -511,6 +511,11 @@ public:
         return present_wait;
     }
 
+    /// resogun: whether the FIFO_LATEST_READY present mode may be used.
+    bool IsLatestReadySupported() const {
+        return latest_ready;
+    }
+
     /// Returns whether the device can report memory usage.
     bool CanReportMemoryUsage() const {
         return supports_memory_budget;
@@ -612,6 +617,7 @@ private:
     bool amd_shader_info{};                // resogun: with it, VK_AMD_shader_info when present
     bool supports_memory_budget{};
     bool full_screen_exclusive{}; // resogun: VK_EXT_full_screen_exclusive
+    bool latest_ready{};          // resogun: VK_KHR_present_mode_fifo_latest_ready
     bool present_wait{};          // resogun: VK_KHR_present_id and VK_KHR_present_wait
     bool supports_block_texel_view{};
     u64 total_memory_budget{};

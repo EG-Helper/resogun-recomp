@@ -10,6 +10,7 @@
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
 #include "resogun_display_sync.h"
+#include "video_core/renderer_vulkan/vk_common.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -97,9 +98,19 @@ public:
     int ChangeBufferAttribute(VideoOutPort* port, s32 bufferIndex,
                               const BufferAttribute* attribute);
 
-    /// resogun: press is runtime_press_submit's id of the button press this picture answers, or 0.
+    /// resogun: press is runtime_press_submit's id of the button press this picture answers, or 0; tick_ns
+    /// is LastTick when the game submitted it.
     bool SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false,
-                    u32 press = 0);
+                    u32 press = 0, s64 tick_ns = 0);
+    /// resogun: steady-clock ns of the last vblank tick, which the picture submitted now follows.
+    s64 LastTick() const {
+        return tick_at.load(std::memory_order_relaxed);
+    }
+    /// resogun: the shot bar's pictures are shown as soon as they are drawn, as with Low latency, where a tick
+    /// is a refresh of the display (src/runtime_game.c, golf_present).
+    std::atomic<bool> at_shot_bar{false};
+    /// resogun: pictures shown as soon as they were drawn, but too late for their refresh, since the start.
+    std::atomic<u32> late_pictures{0};
 
 private:
     struct Request {
@@ -125,9 +136,10 @@ private:
     void DrawBlankFrame(); // Video port out not open
     void DrawLastFrame();  // Used when there is no flip request
     void SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop = false,
-                            s64 submit_ns = 0, u32 press = 0);
+                            s64 submit_ns = 0, u32 press = 0, s64 tick_ns = 0);
     void PresentThread(std::stop_token token);
-    void SteerThread(std::stop_token token, ResogunDisplaySync::Steering steering);
+    void SteerThread(std::stop_token token);
+    std::atomic<int> steer_refreshes{0}; ///< refreshes of the display a vblank to steer by, 0 for none
     std::atomic<s64> refresh_at{0}; ///< steady-clock ns of a refresh of the display, or 0
     /// resogun: runs presenter work (acquire, blit, vkQueuePresent) off the vblank thread, in
     /// order. Acquire and present block while the GPU is the bottleneck (much longer on NVIDIA);
@@ -136,6 +148,21 @@ private:
     void SwapThread(std::stop_token token);
     void RunPresenter(std::function<void()> work, bool if_idle = false);
     void ShowFrame(Vulkan::Frame* frame, bool hdr, u32 press);
+    /// resogun: whether pictures go to the display as soon as they are drawn (Low latency), not at the tick.
+    bool ShowsAtOnce() const;
+    /// resogun: waits until each picture shown at once is drawn, to count the ones too late for their refresh.
+    void DrawnThread(std::stop_token token);
+    struct Drawing {
+        vk::Semaphore ready;
+        u64 ready_tick;
+        s64 tick_ns;
+    };
+    std::mutex drawing_mutex;
+    std::condition_variable_any drawing_cv;
+    std::deque<Drawing> drawing;
+    std::atomic<s64> tick_at{0};
+    std::atomic<bool> tick_is_refresh{false}; ///< the ticks are the display's own refreshes
+    std::jthread drawn_thread;
     void PressShown(u32 press);
     void WatchPress();
 

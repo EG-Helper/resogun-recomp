@@ -3,6 +3,7 @@
  * eboot's SHA-256 and the verified build it is (VERIFIED_BUILDS; empty for one prepared with
  * --any-build). */
 #include "runtime.h"
+#include "runtime_early.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -859,6 +860,91 @@ int runtime_game_golf_room_wind(unsigned char *image) {
     memcpy(site+6,&to,8);
     site[14]=0x90; site[15]=0x90;
     puts("Wind: each online room gets its own wind (GOLF_ROOM_WIND=0 for one wind a day)");
+    return 1;
+}
+
+/* Everybody's Golf 1.17: at the shot bar, where the game makes a picture a vblank (+0x24ec 60), each picture
+ * waits a whole round before it is sent. The main loop reads the pad right after a vblank and builds the
+ * round's picture in a millisecond or two, but the function that hands it over (0xfbcf30, called at 0xfb3152)
+ * first sends the picture of the round before and waits for the vblank, and only then has the new one drawn:
+ * its index moves from +0x22e4, built, to +0x22e8, being drawn. Patched: when the new picture is drawn well
+ * before the next vblank, the function runs again and sends that one too, so none is left for the next round
+ * and each picture shows the round's own pad read, 16.7 ms sooner. The game still makes one round a vblank.
+ * On a display at 60 Hz the pictures are also shown as soon as they are drawn, as Low latency does, for
+ * another 16.7 ms. Each of the two is left alone where pictures are not ready in time (runtime_early.h).
+ * settings.ini responsive_shot_bar, off by default: the code is left as it is. */
+#define GOLF_PRESENT 0xfbcf30u
+#define GOLF_PRESENT_ROUND 0xfb3157u   /* where the main loop's call returns to */
+static ABI void (*golf_present_next)(unsigned char *,uint32_t);
+static uintptr_t golf_present_round;
+
+static void golf_nap(void) {
+#ifdef _WIN32
+    compat_sleep_ns(50000);
+#else
+    usleep(50);
+#endif
+}
+
+/* The labels a picture's commands write when they are through, against the counts they will reach. */
+static int golf_drawn(const unsigned char *picture) {
+    const volatile uint64_t *scene=*(volatile uint64_t *const *)(picture+0x6c0), *all=*(volatile uint64_t *const *)(picture+0x6c8);
+    return (uint32_t)*scene==*(const volatile uint32_t *)(picture+0x6d0) && (uint32_t)*all==*(const volatile uint32_t *)(picture+0x6d4);
+}
+
+/* Another thread or a still picture has the display: loading, the screens between scenes. */
+static int golf_present_else(const unsigned char *game) {
+    return *(void *const *)(game+0x181b0) || game[0x181a8] || *(void *const *)(game+0x13150) || game[0x12bda] || game[0x12c18];
+}
+
+/* After the main loop's hand-over; `left`: it had a picture of the round before to send. */
+static void golf_present_early(unsigned char *game,int left) {
+    static Early sending, showing; /* the main thread's */
+    static int at_once;
+    const int picture=*(int *)(game+0x22e8), swing=picture>=0 && *(int *)(game+0x24ec)==60 && !golf_present_else(game);
+    const int low_latency=resogun_gpu_low_latency();
+    const uint64_t now=runtime_press_now(), vblank=now-resogun_gpu_since_vblank_us();
+    const unsigned late=resogun_gpu_late_pictures();
+    int show=swing && !low_latency ? early_round(&showing,now,late) : 0;
+    if (show<0) printf("Shot bar: some pictures came too late for their refresh; they wait for the next vblank in this swing and the next %d\n",showing.skip);
+    if ((show>0)!=at_once) resogun_gpu_show_at_once(at_once=show>0);
+    if (!swing) return;
+    if (!left) runtime_press_early();
+    const int send=early_round(&sending,now,low_latency ? late : 0);
+    if (send<0) printf("Shot bar: some pictures came too late for their refresh; they are sent a round later in this swing and the next %d\n",sending.skip);
+    if (send<=0) return;
+    const unsigned char *at=*(unsigned char **)(game+0x23b8)+(size_t)picture*0x6f8;
+    while (!golf_drawn(at) && runtime_press_now()-vblank<EARLY_LIMIT_US) golf_nap();
+    if (golf_drawn(at)) golf_present_next(game,0);
+    else if (early_missed(&sending))
+        printf("Shot bar: a picture was not ready %d ms after its vblank; they are sent a round later in this swing and the next %d\n",EARLY_LIMIT_US/1000,sending.skip);
+}
+
+static ABI void golf_present(unsigned char *game,uint32_t between) {
+    const int loop=(uintptr_t)__builtin_return_address(0)==golf_present_round, left=*(int *)(game+0x22e8)>=0;
+    golf_present_next(game,between);
+    if (loop) golf_present_early(game,left);
+}
+
+int runtime_game_golf_early(unsigned char *image) {
+    static const unsigned char head[20]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
+                                         0x48,0x81,0xec,0xc8,0x02,0x00,0x00};
+    if (!clock_foreign || !resogun_responsive_shot_bar()) return 0;
+    unsigned char *site=image+GOLF_PRESENT;
+    if (memcmp(site,head,sizeof head)) {
+        puts("Shot bar: the hand-over of its pictures is not where eboot 1.17 has it; responsive_shot_bar does nothing");
+        return 0;
+    }
+    unsigned char *stub=runtime_low_map(4096,PROT_READ|PROT_WRITE|PROT_EXEC), *p=stub;
+    if (!stub) return 0;
+    const uint64_t back=(uint64_t)(uintptr_t)(site+sizeof head), to=(uint64_t)(uintptr_t)golf_present;
+    memcpy(p,head,sizeof head); p+=sizeof head;
+    *p++=0xff; *p++=0x25; memset(p,0,4); p+=4; memcpy(p,&back,8);   /* jmp [rip]: back */
+    memcpy(&golf_present_next,&stub,sizeof stub);
+    golf_present_round=(uintptr_t)image+GOLF_PRESENT_ROUND;
+    site[0]=0xff; site[1]=0x25; memset(site+2,0,4); memcpy(site+6,&to,8); /* jmp [rip]: golf_present */
+    memset(site+14,0x90,6);
+    puts("Shot bar: its pictures are sent in the round that made them (settings.ini responsive_shot_bar)");
     return 1;
 }
 

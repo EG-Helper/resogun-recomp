@@ -12,7 +12,11 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - Steadier 60 FPS on every display that does not run at 60 Hz, and with G-Sync or FreeSync: pictures come 16.2 to 17.2 ms apart instead of 15.2 to 18.2
 - G-Sync and FreeSync work at 60 FPS with VSync on, when the graphics driver has them on for windows too (seen on one 240 Hz G-Sync display). With Low latency on, each picture is then shown the moment it is ready
 - New button Rebuild shaders on the launcher's Graphics tab: deletes the shaders the game has built, so that the next start builds them again. For when something is drawn wrong or the game closes at the start; saves and settings stay
-- The `Press:` lines in the game's log now end with the time until the picture was on the screen, on graphics drivers that can tell
+- New option More responsive shot bar on the launcher's Display tab, off by default: the marker is shown sooner after the game reads your button, 17 ms instead of 50 on a 60 Hz screen (RTX 5070 Ti), so the presses for power and accuracy feel more direct. If you are used to the delay you may press early at first. On screens that are not 60 Hz it saves about half as much. A PC that cannot keep up goes back to the usual timing for a few swings. Applies at the next start (`settings.ini`: `responsive_shot_bar=1`)
+- Fixed a possible crash when the window mode is changed while the game runs
+- Moving the game to a monitor with another refresh rate while it runs no longer slows it down. From a 60 Hz monitor to a 240 Hz one it dropped to about 52 FPS until the next start
+- The Monitor chosen in the launcher is used: the game always opened on the primary display before
+- The `Press:` lines in the game's log now end with the time until the graphics driver counts the picture as shown, on drivers that can tell
 
 ## v0.1.14
 

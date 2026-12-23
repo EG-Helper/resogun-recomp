@@ -97,6 +97,8 @@ public:
 
     /// resogun: returns whether the frame went to the display: not while minimized.
     bool Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+    /// resogun: whether the graphics card reached `tick` of `ready` (a frame's, once drawn) within `timeout`. Any thread.
+    bool WaitDrawn(vk::Semaphore ready, u64 tick, std::chrono::nanoseconds timeout) const;
     /// resogun: what the display has shown of it. Present thread only.
     Swapchain& Display() {
         return swapchain;
@@ -135,6 +137,7 @@ private:
     vk::UniqueCommandPool command_pool;
     std::vector<Frame> present_frames;
     std::queue<Frame*> free_queue;
+    void RemakeSwapchain(); ///< resogun
     Frame* last_submit_frame;
     std::mutex free_mutex;
     std::condition_variable free_cv;

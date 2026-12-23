@@ -73,7 +73,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_LOGGING, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS, ID_DISPLAY_NOTE, ID_GRAPHICS_NOTE,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -2234,15 +2234,13 @@ void update_option_states() {
     std::error_code ec;
     const bool streamline = fs::exists(root / L"sl.interposer.dll", ec);
     EnableWindow(controls[ID_FRAMEGEN], streamline && !low);
-    std::wstring note =
-        L"Changes are saved at once and used from the next start of the game. While playing, press F10 (or hold "
-        L"Options for 2 seconds) for the game's Display Settings, where window, VSync, render resolution up to 3200 x "
-        L"1800 and the picture options change at once.";
-    if (low) note += L"\r\nLow graphics is on: the game draws a 720-line scene in PS4 Pro mode (60 FPS mode kept) with SMAA, HD textures, extra "
+    std::wstring note = L"Changes are saved at once and used from the next start of the game. "; // three lines at most
+    if (low) note += L"Low graphics is on: the game draws a 720-line scene in PS4 Pro mode (60 FPS mode kept) with SMAA, HD textures, extra "
                      L"filtering and frame generation off. Your own choices for those return when you turn it off.";
-    else if (!pro) note += L"\r\nConsole mode PS4 runs the game as on a base PS4: 30 FPS and its own 1080p size. Pick PS4 Pro for "
+    else if (!pro) note += L"Console mode PS4 runs the game as on a base PS4: 30 FPS and its own 1080p size. Pick PS4 Pro for "
                       L"60 FPS mode and render resolution.";
-    else note += L" Console mode, 60 FPS mode and render sizes above 3200 x 1800 apply at the next start.";
+    else note += L"While playing, press F10 (or hold Options for 2 seconds) for the game's Display Settings, where window, VSync, "
+                 L"render resolution up to 3200 x 1800 and the picture options change at once.";
     SetWindowTextW(controls[ID_DISPLAY_NOTE], note.c_str());
     if (!streamline) SetWindowTextW(controls[ID_FRAMEGEN], L"Frame generation (NVIDIA DLSS): not included in this copy");
 }
@@ -2274,6 +2272,7 @@ void load_option_controls() {
     check(ID_PREPARE, setting_on("prepare_shaders", true));
     check(ID_LOGGING, setting_on("logging", true));
     check(ID_LOWLAT, setting_on("low_latency", false));
+    check(ID_RESPONSIVEBAR, setting_on("responsive_shot_bar", false));
     fill_combo(ID_VOLUME, volumes, settings.get("audio_volume", "100"));
     fill_combo(ID_SPEAKERS, speakers, settings.get("audio_channels", "auto"));
     fill_combo(ID_DEADZONE, deadzones, settings.get("pad_deadzone", "0"));
@@ -2329,6 +2328,7 @@ bool option_command(int id, int code) {
     case ID_PREPARE: toggle("prepare_shaders"); break;
     case ID_LOGGING: toggle("logging"); keep_logs = checked(ID_LOGGING); break;
     case ID_LOWLAT: toggle("low_latency"); break;
+    case ID_RESPONSIVEBAR: toggle("responsive_shot_bar"); break;
     case ID_VOLUME: pick("audio_volume", volumes); break;
     case ID_SPEAKERS: pick("audio_channels", speakers); break;
     case ID_DEADZONE: pick("pad_deadzone", deadzones); break;
@@ -2426,24 +2426,27 @@ void create_controls() {
         add(page, WC_COMBOBOXW, L"", combo, 240, y, 320, 300, id);
     };
     row(PageDisplay, L"Window mode", 50, ID_WINDOW);
-    row(PageDisplay, L"Window size (Window mode)", 84, ID_SIZE);
-    row(PageDisplay, L"Monitor", 118, ID_MONITOR);
-    row(PageDisplay, L"Console mode", 152, ID_PRO);
-    row(PageDisplay, L"Render resolution", 186, ID_RENDER);
+    row(PageDisplay, L"Window size (Window mode)", 81, ID_SIZE);
+    row(PageDisplay, L"Monitor", 112, ID_MONITOR);
+    row(PageDisplay, L"Console mode", 143, ID_PRO);
+    row(PageDisplay, L"Render resolution", 174, ID_RENDER);
     add(PageDisplay, L"STATIC", L"The size the game draws its scenes at, scaled to the window. Higher is sharper and needs a faster "
                                 L"GPU; at 3840 x 2160 some course flyovers drop below 60 FPS.",
-        SS_LEFT, 240, 214, 440, 36);
-    row(PageDisplay, L"VSync", 254, ID_VSYNC);
+        SS_LEFT, 240, 202, 440, 34);
+    row(PageDisplay, L"VSync", 238, ID_VSYNC);
     // settings.ini miss_shot_flash: the game's inverted full-screen flash on a missed swing (gpu/shim/resogun_miss_flash.h).
-    row(PageDisplay, L"Miss-shot flash", 288, ID_MISSFLASH);
+    row(PageDisplay, L"Miss-shot flash", 269, ID_MISSFLASH);
     // settings.ini low_latency: a finished frame goes to the display at once, not at the next vblank tick (videoout/driver.cpp).
     add(PageDisplay, L"BUTTON", L"Low latency (each frame reaches the screen about 15 ms sooner, for snappier controls)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 316, 640, 22, ID_LOWLAT);
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 297, 640, 22, ID_LOWLAT);
+    // settings.ini responsive_shot_bar: the shot bar's pictures up to two refreshes sooner (src/runtime_game.c, golf_present).
+    add(PageDisplay, L"BUTTON", L"More responsive shot bar (its marker is shown up to 33 ms sooner; your timing may need to adjust)",
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 320, 640, 22, ID_RESPONSIVEBAR);
     // settings.ini low_graphics: the preset for weak PCs (gpu/shim/resogun_settings.h LowGraphicsPreset).
-    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 339, 640, 22, ID_LOWGFX);
+    add(PageDisplay, L"BUTTON", L"Low graphics (for weak PCs)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 343, 640, 22, ID_LOWGFX);
     add(PageDisplay, L"BUTTON", L"60 FPS mode (the game's frame rate priority, held on in every scene)", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 362, 640, 22, ID_SIXTY);
-    add(PageDisplay, L"STATIC", L"", SS_LEFT, 30, 388, 650, 62, ID_DISPLAY_NOTE);
+        30, 366, 640, 22, ID_SIXTY);
+    add(PageDisplay, L"STATIC", L"", SS_LEFT, 30, 391, 650, 62, ID_DISPLAY_NOTE);
 
     // Graphics
     add(PageGraphics, L"BUTTON", L"Anti-aliasing (SMAA 1x at the render size)", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 50, 640, 22, ID_SMAA);

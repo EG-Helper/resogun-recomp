@@ -22,10 +22,11 @@
 
 namespace Frontend {
 
-// resogun: the display the window opens on. RESOGUN_MONITOR is an index into SDL_GetDisplays()
-// (the order SDL lists them in); absent or empty means the primary display. An invalid,
-// negative or out-of-range value falls back to the primary with a diagnostic. SDL_WINDOWPOS_CENTERED
-// is SDL_WINDOWPOS_CENTERED_DISPLAY(0), so the primary stays the safe default on every path.
+// resogun: the display the window opens on: settings.ini monitor (the launcher's Monitor, and the one last
+// picked in the Display Settings panel) or RESOGUN_MONITOR, an index into SDL_GetDisplays() (the order SDL
+// lists them in); empty or not a number means the primary display. One that is not connected falls back
+// to the primary with a diagnostic. SDL_WINDOWPOS_CENTERED is SDL_WINDOWPOS_CENTERED_DISPLAY(0), so the
+// primary stays the safe default on every path.
 static SDL_DisplayID MonitorDisplay() {
     auto& settings = ResogunSettings::Get();
     int detected = 0;
@@ -42,12 +43,8 @@ static SDL_DisplayID MonitorDisplay() {
         }
         SDL_free(list);
     }
-    const char* value = std::getenv("RESOGUN_MONITOR");
-    const int index = ResogunGraphics::ParseMonitor(value ? value : "");
+    const int index = settings.monitor;
     if (index == ResogunGraphics::PrimaryMonitor) {
-        if (value && value[0]) {
-            LOG_WARNING(Frontend, "RESOGUN_MONITOR \"{}\" is not a monitor index; using the primary display", value);
-        }
         return SDL_GetPrimaryDisplay();
     }
     int count = 0;
@@ -59,7 +56,7 @@ static SDL_DisplayID MonitorDisplay() {
     }
     if (index < 0 || index >= count || std::find(settings.monitors.begin(), settings.monitors.end(), index) == settings.monitors.end()) {
         settings.monitor = settings.startup_monitor = -1;
-        LOG_WARNING(Frontend, "RESOGUN_MONITOR {} is out of range for {} display(s); using the primary display", value, count);
+        std::printf("Display: monitor=%d is not there (%d connected); using the primary display\n", index, count);
         SDL_free(displays);
         return SDL_GetPrimaryDisplay();
     }

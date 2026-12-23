@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include "common/assert.h"
 #include "common/elf_info.h"
@@ -15,6 +16,7 @@
 #include "core/platform.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "resogun_overlay.h"
+#include "resogun_settings.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
 // resogun: settings.ini frame_rate onto the engine's frame clock, at each flip (src/runtime_game.c).
@@ -186,7 +188,7 @@ s32 PS4_SYSV_ABI sceVideoOutSubmitFlip(s32 handle, s32 bufferIndex, s32 flipMode
               flipArg);
 
     if (!driver->SubmitFlip(port, bufferIndex, flipArg, false,
-                            runtime_press_submit(runtime_press_now()))) {
+                            runtime_press_submit(runtime_press_now()), driver->LastTick())) {
         LOG_ERROR(Lib_VideoOut, "Flip queue is full");
         return ORBIS_VIDEO_OUT_ERROR_FLIP_QUEUE_FULL;
     }
@@ -359,6 +361,7 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
     }
 
     const u32 press = runtime_press_submit(runtime_press_now());
+    const s64 tick = driver->LastTick();
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
             ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occured");
@@ -372,7 +375,7 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
                                 port->buffer_labels[buf_id]);
                 }
             }
-            const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true, press);
+            const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true, press, tick);
             ASSERT_MSG(result, "EOP flip submission failed");
         });
 
@@ -535,3 +538,22 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
 }
 
 } // namespace Libraries::VideoOut
+
+// resogun: the display's side of the shot bar's pictures (gpu/resogun_gpu.h).
+extern "C" unsigned long long resogun_gpu_since_vblank_us(void) {
+    using namespace std::chrono;
+    const auto now = steady_clock::now().time_since_epoch().count();
+    return (now - Libraries::VideoOut::driver->LastTick()) / 1000;
+}
+
+extern "C" unsigned resogun_gpu_late_pictures(void) {
+    return Libraries::VideoOut::driver->late_pictures;
+}
+
+extern "C" int resogun_gpu_low_latency(void) {
+    return ResogunSettings::Get().low_latency;
+}
+
+extern "C" void resogun_gpu_show_at_once(int on) {
+    Libraries::VideoOut::driver->at_shot_bar = on != 0;
+}

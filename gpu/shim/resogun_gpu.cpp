@@ -215,15 +215,23 @@ std::condition_variable g_window_cv;
 bool g_window_ready;
 } // namespace
 
-double ResogunWindowRefreshRate() {
-    SDL_DisplayID display = g_window ? SDL_GetDisplayForWindow(g_window->GetSDLWindow()) : 0;
+// The rate of the display the window is on, kept by the window's thread: SDL answers only there, and the
+// window can move to another display, or the display change its mode, at any time.
+static std::atomic<double> g_refresh_rate{0.0};
+
+static void LookAtDisplay(SDL_Window* window) {
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
     if (!display) display = SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
-    if (!mode) return 0.0;
-    if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0) {
-        return double(mode->refresh_rate_numerator) / mode->refresh_rate_denominator;
-    }
-    return mode->refresh_rate > 0 ? mode->refresh_rate : 0.0;
+    if (!mode) return;
+    const double rate = mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0
+                            ? double(mode->refresh_rate_numerator) / mode->refresh_rate_denominator
+                            : mode->refresh_rate;
+    if (rate > 0) g_refresh_rate.store(rate, std::memory_order_relaxed);
+}
+
+double ResogunWindowRefreshRate() {
+    return g_refresh_rate.load(std::memory_order_relaxed);
 }
 
 // The DXGI output of the window's monitor, per calling thread, found again when the window moves.
@@ -279,13 +287,15 @@ extern "C" int resogun_gpu_init(const ResogunGpuConfig* config) {
     g_window_thread = std::thread([title, width, height] {
         Common::SetCurrentThreadName("runner:window");
         auto* window = new Frontend::WindowSDL(width, height, title.c_str());
+        LookAtDisplay(window->GetSDLWindow());
         {
             std::scoped_lock lock{g_window_mutex};
             g_window = window;
             g_window_ready = true;
         }
         g_window_cv.notify_all();
-        while (window->PollEvents()) {
+        for (int polls = 1; window->PollEvents(); ++polls) {
+            if (polls % 64 == 0) LookAtDisplay(window->GetSDLWindow()); // some times a second
             SDL_Delay(2);
         }
         LOG_INFO(Frontend, "Window closed by user");

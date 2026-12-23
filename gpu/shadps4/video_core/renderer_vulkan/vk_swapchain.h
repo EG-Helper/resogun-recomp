@@ -97,6 +97,10 @@ public:
         return needs_hdr;
     }
 
+    /// resogun: whether the settings, or the display for WantsNewest, changed since the swapchain was made:
+    /// UpdateVsync remakes it.
+    bool SettingsChanged() const;
+
     /// resogun: how many presented pictures the display has not shown yet; 0 where the driver cannot
     /// tell (KnowsShown). Present thread only, like WaitShown.
     u32 Waiting();
@@ -121,6 +125,9 @@ private:
     /// Sets the surface properties according to device capabilities
     bool SetSurfaceProperties();
 
+    /// resogun: with VSync, whether a refresh is to take the newest finished picture, not the oldest.
+    bool WantsNewest() const;
+
     /// Recreates the Vulkan surface from the window
     void RecreateSurface();
 
@@ -144,6 +151,7 @@ private:
     bool vsync = true;     ///< the settings present_mode was chosen for
     bool frame_generation = false; ///< resogun: presenting for DLSS Frame Generation (no VSync)
     bool tearing = false;
+    bool newest = false;   ///< resogun: what WantsNewest said when present_mode was chosen
     int display_mode = -1; ///< resogun: the display mode the swapchain was made for (UpdateVsync)
     vk::Extent2D extent;
     vk::SurfaceTransformFlagBitsKHR transform;

@@ -105,12 +105,14 @@ At 30 the vblank stays at 60: with an engine target of 30 the game calls `sceVid
 (a flip every second vblank, as the PS4's 30 FPS games do), and back to 0 when the target rises
 again, live switches included; a 30 Hz vblank under that ran it at 15.
 
-On a display at the vblank's own rate (60 Hz) each vblank waits for the display's refresh. On one two to four
-times as fast (120, 180, 240 Hz) it runs on a timer, steered to tick a quarter of a refresh after one
+On a display at the vblank's own rate (60 Hz) each vblank waits for the display's refresh. On one two to
+four times as fast (120, 180, 240 Hz) it runs on a timer, steered to tick a quarter of a refresh after one
 (`gpu/shim/resogun_display_sync.h`). Waiting for the refreshes there slowed the game when the display has
-variable refresh (G-Sync, FreeSync), since they then follow the game's pictures. The log says which it found:
-`VideoOut: in step with the display's refreshes`, or that they do not come at the display's own rate. With variable
-refresh and VSync on, Low latency shows each picture the moment it is ready.
+variable refresh (G-Sync, FreeSync), since they then follow the game's pictures. The log says which it
+found: `VideoOut: in step with the display's refreshes`, or that they do not come at the display's own
+rate. When the window moves to a display at another rate, the way is chosen again (`the window is on a ...
+Hz display now`). With variable refresh and VSync on, Low latency shows each picture the moment it is
+ready.
 
 After a rate change the present thread paces by its timer instead of following the display: with
 G-Sync, following the display's own timing settled at 97 FPS.
@@ -253,9 +255,19 @@ the display, in three parts (until the game read its pad, until it sent the pict
 press, until that picture was handed to the display), how often the game reads its pad, the pictures
 shown in the last second with the longest wait between two, the players in the online lobby (or
 `offline`), and the Low latency and VSync settings. Where the driver has `VK_KHR_present_wait`, the line ends
-with the time until the screen showed that picture and how many were still waiting before it. The display's own
-delay comes on top. Everybody's Golf reads its pad every 16.7 ms at the shot bar and every 33.3 ms on
-most other screens, both with 60 pictures a second.
+with the time until the driver counted that picture as shown and how many were still waiting before it. In
+a window put together by Windows' desktop, borderless ones included, that is when the desktop took the
+picture, about a refresh before it can be seen. The display's own delay comes on top. Everybody's Golf
+reads its pad every 16.7 ms at the shot bar and every 33.3 ms on most other screens, both with 60 pictures
+a second.
+
+At the shot bar the game holds each picture back for a round before it sends it. With
+`responsive_shot_bar=1` (settings.ini, off by default; the launcher's More responsive shot bar) the port
+sends it in the round that made it, and on a 60 Hz display shows it as soon as it is drawn, as Low latency
+does everywhere (`golf_present` in `src/runtime_game.c`). From the pad read to the picture on a 60 Hz
+display that was 16.6 ms instead of 50 on an RTX 5070 Ti. Where pictures are not ready in time the port
+goes back to the game's own order for that swing and tries again some swings later
+(`src/runtime_early.h`); the log then has a line that begins `Shot bar:`.
 
 Preparing the game needs Python 3.10 or newer with its standard library only; releases bundle
 python.org's embeddable Python in `prepare/python`. The CPU rewrite also needs `iced-x86`, which only

@@ -60,6 +60,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.tearing = Truthy(value);
     } else if (key == "low_latency") {
         v.low_latency = Truthy(value);
+    } else if (key == "responsive_shot_bar") {
+        v.responsive_shot_bar = Truthy(value);
     } else if (key == "monitor") {
         v.monitor = ResogunGraphics::ParseMonitor(value);
     } else if (key == "output_resolution" || key == "window") { // window: its name before Resogun
@@ -313,6 +315,7 @@ void Load() {
         {"RESOGUN_TITLE_BACK_EXITS", "title_back_exits"},
         {"RESOGUN_MISS_SHOT_FLASH", "miss_shot_flash"},
         {"RESOGUN_SHADER_POP_IN", "shader_pop_in"},
+        {"RESOGUN_RESPONSIVE_SHOT_BAR", "responsive_shot_bar"},
         {"RESOGUN_PREPARE_SHADERS", "prepare_shaders"},
         {"RESOGUN_FRAME_RATE_PRIORITY", "frame_rate_priority"},
         {"RESOGUN_COLLAB_ITEMS", "collab_items"}, {"RESOGUN_LANGUAGE", "language"},
@@ -421,6 +424,10 @@ extern "C" int resogun_miss_shot_flash(void) {
 
 extern "C" int resogun_shader_pop_in(void) {
     return ResogunSettings::Get().shader_pop_in.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+extern "C" int resogun_responsive_shot_bar(void) {
+    return ResogunSettings::Get().responsive_shot_bar.load(std::memory_order_relaxed) ? 1 : 0;
 }
 
 extern "C" int resogun_prepare_shaders(void) {

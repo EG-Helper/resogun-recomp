@@ -113,6 +113,16 @@ unsigned long long resogun_gpu_copy_yields(void);
 void resogun_gpu_sync_report(void);
 /* Frames handed to the presenter since start (hang dump). */
 unsigned long long resogun_gpu_flips(void);
+/* settings.ini responsive_shot_bar (RESOGUN_RESPONSIVE_SHOT_BAR, default off): 1 brings the shot bar's
+ * pictures to the display up to two refreshes sooner. Read at start. */
+int resogun_responsive_shot_bar(void);
+/* For those pictures (src/runtime_game.c, golf_present): microseconds since the last vblank; pictures
+ * shown as soon as they were drawn, but too late for their refresh, since start; whether Low latency shows
+ * every picture so; and to show them so from here on without it. */
+unsigned long long resogun_gpu_since_vblank_us(void);
+unsigned resogun_gpu_late_pictures(void);
+int resogun_gpu_low_latency(void);
+void resogun_gpu_show_at_once(int on);
 /* Nonzero while the Cheats page is open: the game is held at its next flip (runtime_game.c) and
  * the presenter shows its last frame under the page. */
 int resogun_game_held(void);

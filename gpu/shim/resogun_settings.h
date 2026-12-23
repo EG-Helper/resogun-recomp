@@ -156,6 +156,10 @@ struct Values {
     /// display at once instead of at the next vblank tick, one refresh sooner; the game still
     /// sees its flip at the tick (VideoOutDriver::SubmitFlipInternal). Off by default.
     std::atomic<bool> low_latency{false};
+    /// Everybody's Golf, More responsive shot bar (key responsive_shot_bar, RESOGUN_RESPONSIVE_SHOT_BAR):
+    /// the bar's pictures reach the display up to two refreshes sooner (src/runtime_game.c, golf_present).
+    /// Off by default; read at start.
+    std::atomic<bool> responsive_shot_bar{false};
     /// SDL display index the window opens on, -1 the primary (key monitor, RESOGUN_MONITOR).
     std::atomic<int> monitor{-1};
     int startup_monitor = -1;

@@ -6,12 +6,40 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <optional>
 
 namespace ResogunDisplaySync {
 
 using Clock = std::chrono::steady_clock;
 using ns = std::chrono::nanoseconds;
+
+/// How many refreshes of a display at `display` Hz make one vblank at `hz`: 1 within 0.5 Hz, N (2 to 4)
+/// when the display runs within 0.5 Hz a refresh of N times the rate, else 0.
+inline int Multiple(double display, double hz) {
+    if (display <= 0 || hz <= 0) return 0;
+    const int n = int(display / hz + 0.5);
+    return n >= 1 && n <= 4 && std::abs(display - n * hz) < 0.5 * n ? n : 0;
+}
+
+/// The display the window is on, for the vblank to keep step with: moved from a 60 Hz display to a 240 Hz
+/// one, a vblank that went on waiting for the refreshes ran the game at 52 pictures a second.
+class Screen {
+public:
+    /// Whether the vblank has to be set up anew for a display at `display` Hz, 0 when that is not known
+    /// (just now: the one before counts).
+    bool Changed(double display) {
+        if (display <= 0 || display == rate) return false;
+        rate = display;
+        return true;
+    }
+    double Rate() const {
+        return rate;
+    }
+
+private:
+    double rate = 0;
+};
 
 /// The vblank on a display N times as fast (240 Hz at 60) runs on the timer, whose rate is never quite
 /// the display's: the pictures drifted ~0.08 ms a second through its 4.2 ms refreshes, and once a minute

@@ -123,7 +123,8 @@ void VideoOutDriver::PressShown(u32 press) {
         return;
     }
     const auto& settings = ResogunSettings::Get();
-    std::string text = std::string(line) + "; Low latency " + (settings.low_latency ? "on" : "off") +
+    std::string text = std::string(line) + "; Low latency " +
+                       (settings.low_latency ? "on" : ShowsAtOnce() ? "on for the shot bar" : "off") +
                        (settings.vsync ? ", VSync on" : ", VSync off");
     auto& display = presenter->Display();
     if (!separate_swap || !display.KnowsShown()) {
@@ -163,6 +164,32 @@ void VideoOutDriver::ShowFrame(Vulkan::Frame* frame, bool hdr, u32 press) {
     }
 }
 
+bool VideoOutDriver::ShowsAtOnce() const {
+    const auto& settings = ResogunSettings::Get();
+    return settings.low_latency || (at_shot_bar && tick_is_refresh);
+}
+
+void VideoOutDriver::DrawnThread(std::stop_token token) {
+    Common::SetCurrentThreadName("resogun:Drawn");
+    while (true) {
+        Drawing picture;
+        {
+            std::unique_lock lock{drawing_mutex};
+            if (!drawing_cv.wait(lock, token, [this] { return !drawing.empty(); })) {
+                return;
+            }
+            picture = drawing.front();
+            drawing.pop_front();
+        }
+        presenter->WaitDrawn(picture.ready, picture.ready_tick, std::chrono::milliseconds{100});
+        const s64 now = std::chrono::steady_clock::now().time_since_epoch().count();
+        // Windows' desktop picks a picture up some milliseconds before the refresh that shows it.
+        if (now - picture.tick_ns > EmulatorSettings.GetVblankPeriod().count() * 3 / 4) {
+            late_pictures.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
 constexpr static bool Is32BppPixelFormat(PixelFormat format) {
     switch (format) {
     case PixelFormat::A8R8G8B8Srgb:
@@ -195,6 +222,7 @@ VideoOutDriver::VideoOutDriver(u32 width, u32 height) {
     if (separate_swap) {
         swap_thread = std::jthread([&](std::stop_token token) { SwapThread(token); });
     }
+    drawn_thread = std::jthread([&](std::stop_token token) { DrawnThread(token); });
     present_thread = std::jthread([&](std::stop_token token) { PresentThread(token); });
 }
 
@@ -841,7 +869,7 @@ void VideoOutDriver::DrawLastFrame() {
 }
 
 bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
-                                bool is_eop /*= false*/, u32 press /*= 0*/) {
+                                bool is_eop /*= false*/, u32 press /*= 0*/, s64 tick_ns /*= 0*/) {
     {
         std::unique_lock lock{port->port_mutex};
         if (index != -1 && port->flip_status.flip_pending_num > 16) {
@@ -860,16 +888,16 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
     if (!is_eop) {
         // Non EOP flips can arrive from any thread so ask GPU thread to perform them
         liverpool->SendCommand(
-            [=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press); });
+            [=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press, tick_ns); });
     } else {
-        SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press);
+        SubmitFlipInternal(port, index, flip_arg, is_eop, submit_ns, press, tick_ns);
     }
 
     return true;
 }
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop,
-                                       s64 submit_ns, u32 press) {
+                                       s64 submit_ns, u32 press, s64 tick_ns) {
     Vulkan::Frame* frame;
     if (index == -1) {
         frame = presenter->PrepareBlankFrame(false);
@@ -885,7 +913,7 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
     // display one refresh sooner (queued frames waited ~16 ms at 60 Hz, almost a whole period,
     // because the game queues right after the tick that released it). The guest still sees the
     // flip at the tick (Flip: status, events, labels), so its pacing and speed do not change.
-    const bool early_present = ResogunSettings::Get().low_latency.load(std::memory_order_relaxed);
+    const bool early_present = ShowsAtOnce();
     bool presented = false;
     {
         std::scoped_lock lock{mutex};
@@ -902,6 +930,13 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
             .press = press,
         });
     }
+    if (presented && tick_ns && ResogunSettings::Get().responsive_shot_bar) {
+        {
+            std::scoped_lock lock{drawing_mutex};
+            drawing.push_back({frame->ready_semaphore, frame->ready_tick, tick_ns});
+        }
+        drawing_cv.notify_one();
+    }
     // On the thread that queues every flip (the GPU thread), so presents keep their order.
     if (presented) {
         RunPresenter([this, frame, hdr = port->is_hdr, press] { ShowFrame(frame, hdr, press); });
@@ -910,13 +945,24 @@ void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_
 
 // resogun: where the refreshes of a display N times as fast as the vblank are, looked at four times a
 // second, for PresentThread to steer its timer by; nothing while they do not come at the display's own
-// rate (variable refresh).
-void VideoOutDriver::SteerThread(std::stop_token token, ResogunDisplaySync::Steering steering) {
+// rate (variable refresh), or the window is on another display.
+void VideoOutDriver::SteerThread(std::stop_token token) {
     using Clock = std::chrono::steady_clock;
     Common::SetCurrentThreadName("resogun:Refreshes");
-    int steady = 0, uneven = 0;
+    int steady = 0, uneven = 0, refreshes = 0;
     bool said_steady = false, said_uneven = false;
     while (!token.stop_requested()) {
+        if (const int now = steer_refreshes; now != refreshes) {
+            refreshes = now;
+            steady = uneven = 0;
+            said_steady = said_uneven = false;
+        }
+        if (!refreshes) {
+            refresh_at = 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds{250});
+            continue;
+        }
+        const ResogunDisplaySync::Steering steering{EmulatorSettings.GetVblankPeriod() / refreshes};
         std::array<Clock::time_point, ResogunDisplaySync::Steering::Samples> seen{};
         bool waited = ResogunSettings::Get().vsync;
         for (auto& at : seen) {
@@ -981,20 +1027,32 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     // keeps the timer, steered to stay in step with it (SteerThread).
     const bool with_display = !EmulatorSettingsImpl::Flag("RESOGUN_VBLANK_TIMER", false) &&
                               std::getenv("RESOGUN_VBLANK_HZ") == nullptr;
-    const double display_hz = ResogunWindowRefreshRate();
-    const int refreshes = EmulatorSettingsImpl::DisplayMultiple(display_hz, vblank_hz);
-    bool follow_display = with_display && refreshes == 1;
-    bool steer = with_display && refreshes > 1;
-    const ResogunDisplaySync::Steering steering{vblank_period / std::max(refreshes, 1)};
+    // Which of them is chosen again when the window comes to a display at another rate.
+    ResogunDisplaySync::Screen screen;
+    ResogunDisplaySync::Steering steering{vblank_period};
+    bool follow_display = false, steer = false, on_display = false, by_timer = !with_display;
     std::jthread steer_thread;
-    if (steer) {
-        std::printf("VideoOut: %d refreshes of the %.2f Hz display a vblank\n", refreshes, display_hz);
-        steer_thread = std::jthread([this, steering](std::stop_token stop) { SteerThread(stop, steering); });
-    }
-    bool on_display = false;
     auto last_tick = std::chrono::steady_clock::now();
 
     while (!token.stop_requested()) {
+        if (const bool first = screen.Rate() == 0; !by_timer && screen.Changed(ResogunWindowRefreshRate())) {
+            const int refreshes = EmulatorSettingsImpl::DisplayMultiple(screen.Rate(), vblank_hz);
+            follow_display = refreshes == 1;
+            steer = refreshes > 1;
+            steer_refreshes = steer ? refreshes : 0;
+            vblank_period = EmulatorSettings.GetVblankPeriod();
+            steering = ResogunDisplaySync::Steering{vblank_period / std::max(refreshes, 1)};
+            refresh_at = 0;
+            timer = Common::AccurateTimer{vblank_period};
+            on_display = false;
+            if (!first) std::printf("VideoOut: the window is on a %.2f Hz display now\n", screen.Rate());
+            if (steer) {
+                std::printf("VideoOut: %d refreshes of the %.2f Hz display a vblank\n", refreshes, screen.Rate());
+                if (!steer_thread.joinable()) {
+                    steer_thread = std::jthread([this](std::stop_token stop) { SteerThread(stop); });
+                }
+            }
+        }
         if (const int hz = int(EmulatorSettings.GetVblankFrequency()); hz != vblank_hz) {
             vblank_hz = hz;
             vblank_period = EmulatorSettings.GetVblankPeriod();
@@ -1003,6 +1061,8 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             // (60 to 120 on a 120 Hz G-Sync panel), the display followed our flips and the two
             // settled at 10.3 ms frames (97 FPS, the game at 81% speed); the timer held 120.0.
             follow_display = steer = false;
+            by_timer = true;
+            steer_refreshes = 0;
             on_display = false;
             std::printf("VideoOut: vblank %.3f Hz (frame_rate %d)\n", 1e9 / vblank_period.count(), hz);
         }
@@ -1018,7 +1078,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             timer.Start();
         }
         on_display = display_tick;
+        tick_is_refresh = display_tick;
         last_tick = std::chrono::steady_clock::now();
+        tick_at.store(last_tick.time_since_epoch().count(), std::memory_order_relaxed);
         if (steer) {
             if (const s64 at = refresh_at.load(std::memory_order_relaxed)) {
                 timer.Move(steering.Move(last_tick, std::chrono::steady_clock::time_point{std::chrono::nanoseconds{at}}));

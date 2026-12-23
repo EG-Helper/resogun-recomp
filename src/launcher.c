@@ -518,6 +518,7 @@ static const Setting settings[] = {
     {"--reload-trigger", "RELOAD_TRIGGER", 1},
     {"--render-height", "RENDER_HEIGHT", 0},
     {"--render-resolution", "RENDER_RESOLUTION", 0},
+    {"--responsive-shot-bar", "RESPONSIVE_SHOT_BAR", 0},
     {"--rwlock-front", "RWLOCK_FRONT", 0},
     {"--save-trace", "SAVE_TRACE", 0},
     {"--sema-front", "SEMA_FRONT", 0},

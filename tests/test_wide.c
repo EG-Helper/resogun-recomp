@@ -23,6 +23,20 @@ int resogun_render_height(void) { return 0; }
 int resogun_render_4k(void) { return 0; }
 void runtime_memory_want_pool(uint64_t mb) { (void)mb; }
 int runtime_verbose(void) { return 0; }
+/* The clock and the display, as the shot bar's hand-over sees them (shot_bar below). */
+static uint64_t bar_now, bar_vblank, bar_ready;
+static unsigned bar_late;
+static int bar_low_latency, bar_shown, bar_shows, bar_first;
+static void bar_pass(uint64_t us);
+uint64_t runtime_press_now(void) { return bar_now; }
+void runtime_press_early(void) { ++bar_first; }
+unsigned long long resogun_gpu_since_vblank_us(void) { return bar_now-bar_vblank; }
+unsigned resogun_gpu_late_pictures(void) { return bar_late; }
+int resogun_gpu_low_latency(void) { return bar_low_latency; }
+static int bar_option;
+int resogun_responsive_shot_bar(void) { return bar_option; }
+void resogun_gpu_show_at_once(int on) { bar_shown=on; ++bar_shows; }
+void compat_sleep_ns(uint64_t ns) { bar_pass(ns/1000); }
 void *runtime_low_map(size_t size, int prot) {
     (void)prot;
 #ifdef _WIN32
@@ -131,7 +145,110 @@ static void test_collab(void) {
     assert(collab_seen_count == 2);
 }
 
+/* The shot bar's hand-over (golf_present_early) with the game's own function played by bar_next: the
+ * picture waiting is sent and a vblank passes, then the built one's drawing starts, through `ready` later. */
+static unsigned char bar_game[0x18200], bar_pictures[2*0x6f8];
+static uint64_t bar_labels[2];
+static int bar_drawing;
+static void bar_pass(uint64_t us) {
+    bar_now+=us;
+    if (bar_drawing && bar_now>=bar_ready) { bar_labels[0]=bar_labels[1]=7; bar_drawing=0; }
+}
+static uint64_t bar_takes;
+static ABI void bar_next(unsigned char *game,uint32_t between) {
+    int *built=(int *)(game+0x22e4), *drawn=(int *)(game+0x22e8);
+    (void)between;
+    if (*drawn>=0) { *drawn=-1; bar_vblank+=16667; bar_pass(bar_vblank-bar_now); }
+    if (*built>=0) { *drawn=*built; *built=-1; bar_labels[0]=bar_labels[1]=6; bar_drawing=1; bar_ready=bar_now+bar_takes; }
+}
+/* A swing of `rounds`; returns how many of its pictures were sent in their own round. */
+static int bar_swing(int rounds, uint64_t takes) {
+    int early=0;
+    bar_takes=takes;
+    bar_vblank+=300*16667; bar_now=bar_vblank;
+    for (int i=0;i<rounds;++i) {
+        bar_pass(1500);                              /* the round's own work */
+        *(int *)(bar_game+0x22e4)=i&1;
+        const int left=*(int *)(bar_game+0x22e8)>=0;
+        const uint64_t round=bar_vblank;
+        bar_next(bar_game,0);
+        golf_present_early(bar_game,left);
+        if (*(int *)(bar_game+0x22e8)<0) ++early;
+        else assert(bar_now-bar_vblank<=EARLY_LIMIT_US+1500); /* never held on to the next vblank */
+        assert(bar_vblank-round<=2*16667);
+    }
+    return early;
+}
+static void shot_bar(void) {
+    static uint64_t *labels[2]={bar_labels,bar_labels+1};
+    unsigned char *pictures=bar_pictures;
+    golf_present_next=bar_next;
+    memcpy(bar_game+0x23b8,&pictures,sizeof pictures);
+    for (int i=0;i<2;++i) {
+        memcpy(bar_pictures+i*0x6f8+0x6c0,labels,sizeof labels);
+        *(int *)(bar_pictures+i*0x6f8+0x6d0)=*(int *)(bar_pictures+i*0x6f8+0x6d4)=7;
+    }
+    *(int *)(bar_game+0x22e4)=*(int *)(bar_game+0x22e8)=-1;
+    /* Elsewhere the game keeps its own order. */
+    *(int *)(bar_game+0x24ec)=30;
+    assert(bar_swing(20,2000)==0 && !bar_shows && !bar_first);
+    /* The shot bar: every picture in its own round, shown at once, one round a vblank. */
+    *(int *)(bar_game+0x24ec)=60;
+    uint64_t from=bar_vblank+300*16667;
+    assert(bar_swing(159,2000)==159 && bar_shown==1 && bar_shows==1);
+    assert((bar_vblank-from)/16667==160);            /* and the one left over from before */
+    assert(bar_first==158);
+    *(int *)(bar_game+0x24ec)=30;
+    assert(bar_swing(5,2000)==0 && bar_shown==0 && bar_shows==2);
+    /* A screen another thread shows is left alone. */
+    *(int *)(bar_game+0x24ec)=60;
+    bar_game[0x181a8]=1;
+    assert(bar_swing(20,2000)==0 && bar_shows==2);
+    bar_game[0x181a8]=0;
+    /* Not ready in time: given up after the first ones, and the next swing not tried. */
+    assert(bar_swing(159,14000)==0 && bar_swing(159,2000)==0 && bar_swing(159,2000)==159);
+    /* Low latency shows them at once by itself; pictures too late for it end the early ones. */
+    bar_low_latency=1;
+    assert(bar_swing(159,2000)==159 && bar_shown==0);
+    assert(bar_swing(50,2000)==50);
+    bar_late+=2;
+    bar_takes=2000;
+    bar_pass(1500); *(int *)(bar_game+0x22e4)=0; bar_next(bar_game,0); golf_present_early(bar_game,0);
+    assert(*(int *)(bar_game+0x22e8)==0);
+}
+
+/* settings.ini responsive_shot_bar: off, and on another eboot, the game's code stays as it is. */
+static void shot_bar_option(void) {
+    static const unsigned char head[20]={0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
+                                         0x48,0x81,0xec,0xc8,0x02,0x00,0x00};
+    const int foreign=clock_foreign;
+    unsigned char *image=calloc(1,GOLF_PRESENT+64), *site=image+GOLF_PRESENT;
+    assert(image);
+    memcpy(site,head,sizeof head);
+    clock_foreign=1;
+    assert(!runtime_game_golf_early(image) && !memcmp(site,head,sizeof head));
+    bar_option=1;
+    site[4]^=1;
+    assert(!runtime_game_golf_early(image) && site[0]==0x55);
+    site[4]^=1;
+    clock_foreign=0;                                 /* another game */
+    assert(!runtime_game_golf_early(image) && !memcmp(site,head,sizeof head));
+    clock_foreign=1;
+    assert(runtime_game_golf_early(image)==1);
+    void *to; memcpy(&to,site+6,sizeof to);
+    void *mine; ABI void (*present)(unsigned char *,uint32_t)=golf_present; memcpy(&mine,&present,sizeof mine);
+    unsigned char *stub; memcpy(&stub,&golf_present_next,sizeof stub);
+    assert(site[0]==0xff && site[1]==0x25 && to==mine && site[14]==0x90 && site[19]==0x90 && !site[20]);
+    assert(!memcmp(stub,head,sizeof head) && stub[20]==0xff && stub[21]==0x25); /* the game's own, then back */
+    void *back; memcpy(&back,stub+26,sizeof back);
+    assert(back==site+sizeof head);
+    clock_foreign=foreign; bar_option=0; golf_present_next=NULL; golf_present_round=0;
+    free(image);
+}
+
 int main(void) {
+    shot_bar();
+    shot_bar_option();
     /* 21:9 at 2560x1080: 5120 at 2160 lines, so x4/3. */
     assert(runtime_game_wide_width("mrt_albedo", 1920, 1080, 5120) == 2560);
     assert(runtime_game_wide_width("mrt_albedo", 1920, 2160, 5120) == 2560); /* checkerboard: half of 5120 */

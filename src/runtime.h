@@ -73,6 +73,7 @@ int runtime_game_golf_collab(unsigned char *image);
 /* Everybody's Golf 1.17: online rooms each get their own wind (runtime_game.c). At load, like the
  * patches above. runtime_game_golf_wind_room gives the room the game is in (0: none). */
 int runtime_game_golf_room_wind(unsigned char *image);
+int runtime_game_golf_early(unsigned char *image);
 void runtime_game_golf_wind_room(uint64_t room);
 /* The tie-in parts runtime_game_golf_collab grants (savedataIDs). */
 const uint16_t *runtime_game_golf_collab_list(size_t *count);
@@ -223,6 +224,7 @@ uint64_t runtime_press_now(void);
 void runtime_press_down(uint64_t us);
 void runtime_press_read(int held, uint64_t us);
 unsigned runtime_press_submit(uint64_t us);
+void runtime_press_early(void);
 int runtime_press_shown(unsigned id, uint64_t us, int players, char *line, size_t size);
 /* resogun --gamepad: prints one "Gamepad:" line for the first pad found (returns 1) or none (0). */
 int runtime_pad_describe(void);

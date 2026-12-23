@@ -17,6 +17,7 @@
 #include "imgui/renderer/imgui_core.h"
 #include "sdl_window.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 
 namespace Vulkan {
@@ -320,7 +321,9 @@ void Swapchain::FindPresentMode() {
     const auto has = [&](vk::PresentModeKHR mode) { return std::ranges::find(modes, mode) != modes.cend(); };
     const auto first = tearing ? vk::PresentModeKHR::eImmediate : vk::PresentModeKHR::eMailbox;
     const auto second = tearing ? vk::PresentModeKHR::eMailbox : vk::PresentModeKHR::eImmediate;
-    present_mode = vsync ? vk::PresentModeKHR::eFifo
+    newest = WantsNewest();
+    present_mode = vsync ? newest && has(vk::PresentModeKHR::eFifoLatestReady) ? vk::PresentModeKHR::eFifoLatestReady
+                                                                               : vk::PresentModeKHR::eFifo
                    : has(first) ? first
                    : has(second) ? second
                                  : vk::PresentModeKHR::eFifo;
@@ -328,18 +331,26 @@ void Swapchain::FindPresentMode() {
                 vk::to_string(present_mode).c_str());
 }
 
-void Swapchain::UpdateVsync() {
+// resogun: with the more responsive shot bar, on a display at the game's own rate. With Fifo two pictures
+// within a refresh, as when the bar's begin to be shown at once (videoout/driver.cpp, ShowsAtOnce), can
+// leave every later one waiting a refresh longer.
+bool Swapchain::WantsNewest() const {
+    return ResogunSettings::Get().responsive_shot_bar && instance.IsLatestReadySupported() &&
+           EmulatorSettingsImpl::DisplayMultiple(ResogunWindowRefreshRate(), EmulatorSettings.GetVblankFrequency()) == 1;
+}
+
+bool Swapchain::SettingsChanged() const {
     const auto& settings = ResogunSettings::Get();
     // resogun: a display mode change remakes the swapchain too (its full_screen_info, Create).
     const bool mode_changed = instance.IsFullScreenExclusiveSupported() && settings.display_mode != display_mode;
     const bool fg = FrameGenerationPresents();
-    if (fg == frame_generation && (fg || (settings.vsync == vsync && settings.tearing == tearing)) &&
-        !mode_changed) {
+    return fg != frame_generation || mode_changed ||
+           (!fg && (settings.vsync != vsync || settings.tearing != tearing || (vsync && WantsNewest() != newest)));
+}
+
+void Swapchain::UpdateVsync() {
+    if (!SettingsChanged()) {
         return;
-    }
-    if (const auto result = instance.GetDevice().waitIdle(); result != vk::Result::eSuccess) {
-        LOG_WARNING(Render_Vulkan, "Failed to wait for the device before a VSync change: {}",
-                    vk::to_string(result));
     }
     FindPresentMode();
     Recreate(width, height);
@@ -412,6 +423,8 @@ bool Swapchain::SetSurfaceProperties() {
 
 void Swapchain::Destroy() {
     vk::Device device = instance.GetDevice();
+    // resogun: no thread may submit during either; a present in flight on a queue lost the device.
+    std::scoped_lock submit_lock{Scheduler::submit_mutex};
     const auto wait_result = device.waitIdle();
     if (wait_result != vk::Result::eSuccess) {
         LOG_WARNING(Render_Vulkan, "Failed to wait for device to become idle: {}",

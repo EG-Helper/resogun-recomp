@@ -276,7 +276,8 @@ bool Instance::CreateDevice() {
         vk::PhysicalDeviceMaintenance5FeaturesKHR,
         vk::PhysicalDevicePipelineExecutablePropertiesFeaturesKHR,
         vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT,
-        vk::PhysicalDevicePresentIdFeaturesKHR, vk::PhysicalDevicePresentWaitFeaturesKHR>();
+        vk::PhysicalDevicePresentIdFeaturesKHR, vk::PhysicalDevicePresentWaitFeaturesKHR,
+        vk::PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR>();
     features = feature_chain.get().features;
 
     const vk::StructureChain properties_chain = physical_device.getProperties2<
@@ -441,6 +442,10 @@ bool Instance::CreateDevice() {
                    feature_chain.get<vk::PhysicalDevicePresentWaitFeaturesKHR>().presentWait &&
                    add_extension(VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
                    add_extension(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+    // resogun: with VSync, a refresh shows the newest finished picture instead of the oldest (vk_swapchain.cpp).
+    latest_ready = feature_chain.get<vk::PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR>().presentModeFifoLatestReady &&
+                   (add_extension(VK_KHR_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME) ||
+                    add_extension(VK_EXT_PRESENT_MODE_FIFO_LATEST_READY_EXTENSION_NAME));
     shader_clock = add_extension(VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
     if (shader_clock) {
         shader_clock_features = feature_chain.get<vk::PhysicalDeviceShaderClockFeaturesKHR>();
@@ -699,7 +704,13 @@ bool Instance::CreateDevice() {
         vk::PhysicalDevicePresentWaitFeaturesKHR{
             .presentWait = true,
         },
+        vk::PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR{
+            .presentModeFifoLatestReady = true,
+        },
     };
+    if (!latest_ready) {
+        device_chain.unlink<vk::PhysicalDevicePresentModeFifoLatestReadyFeaturesKHR>();
+    }
     if (!present_wait) {
         device_chain.unlink<vk::PhysicalDevicePresentIdFeaturesKHR>();
         device_chain.unlink<vk::PhysicalDevicePresentWaitFeaturesKHR>();

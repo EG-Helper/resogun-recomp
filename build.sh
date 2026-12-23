@@ -92,6 +92,7 @@ if [[ ${1:-} == --test ]]; then
     run_test invite tests/test_invite.c
     run_test game-log tests/test_game_log.c $(pkg-config --cflags sdl3) "${desktop[@]}"
     run_test press tests/test_press.c
+    run_test early tests/test_early.c
     run_test ngs2 tests/test_ngs2.c -lm
     run_test wide tests/test_wide.c -lm
     run_test collab tests/test_collab.c -lz

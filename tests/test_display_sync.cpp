@@ -86,9 +86,34 @@ void TestMove() {
     }
 }
 
+void TestMultiple() {
+    // The rates displays really give, for the game's 60 a second.
+    assert(Multiple(59.94, 60) == 1 && Multiple(59.997, 60) == 1 && Multiple(60, 60) == 1);
+    assert(Multiple(119.88, 60) == 2 && Multiple(179.99, 60) == 3 && Multiple(239.76, 60) == 4 && Multiple(240, 60) == 4);
+    // No whole number of refreshes, too many, or not known: the timer alone.
+    assert(!Multiple(50, 60) && !Multiple(75, 60) && !Multiple(144, 60) && !Multiple(165, 60) && !Multiple(360, 60));
+    assert(!Multiple(0, 60) && !Multiple(60, 0));
+}
+
+void TestScreen() {
+    Screen screen;
+    assert(!screen.Changed(0) && screen.Rate() == 0);        // nothing known yet
+    assert(screen.Changed(59.997) && screen.Rate() == 59.997);
+    for (int i = 0; i < 100; ++i) assert(!screen.Changed(59.997));
+    // The window moves to a 240 Hz display and back; once each, and not while SDL has no answer.
+    assert(!screen.Changed(0) && screen.Rate() == 59.997);
+    assert(screen.Changed(240) && !screen.Changed(240) && Multiple(screen.Rate(), 60) == 4);
+    assert(!screen.Changed(0) && !screen.Changed(240));
+    assert(screen.Changed(59.997) && !screen.Changed(59.997) && Multiple(screen.Rate(), 60) == 1);
+    // To one the vblank cannot keep step with.
+    assert(screen.Changed(144) && Multiple(screen.Rate(), 60) == 0);
+}
+
 } // namespace
 
 int main() {
+    TestMultiple();
+    TestScreen();
     TestRefresh();
     TestMove();
     std::puts("display sync ok");

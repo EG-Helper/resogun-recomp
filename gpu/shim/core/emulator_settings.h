@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 #include "common/types.h"
+#include "resogun_display_sync.h"
 
 double ResogunWindowRefreshRate(); // resogun_gpu.cpp: exact rate of the window's display, 0 when unknown
 bool ResogunWaitForVblank(); // resogun_gpu.cpp: waits for the window's display to start a refresh; false when it cannot (not Windows)
@@ -51,7 +52,7 @@ public:
     // default 60) sets it exactly: at 60.00 Hz the game made 0.05 frames a second more than the
     // display shows, so after ~35 s the VSync (Fifo) queue was full and the GPU thread waited on
     // the display for 4.9 s of every 5 (frames of extra latency, 33 ms frames). The display is
-    // the one the window opened on. An explicit RESOGUN_VBLANK_HZ is used as given.
+    // the one the window is on now. An explicit RESOGUN_VBLANK_HZ is used as given.
     std::chrono::nanoseconds GetVblankPeriod() {
         static const bool snap = std::getenv("RESOGUN_VBLANK_HZ") == nullptr;
         return DisplayPeriod(GetVblankFrequency(), snap);
@@ -59,16 +60,12 @@ public:
     // A display at a whole multiple of it (240 Hz at 60) snaps to every Nth refresh the same
     // way (DisplayMultiple).
     static std::chrono::nanoseconds DisplayPeriod(double hz, bool snap) {
-        static const double display = ResogunWindowRefreshRate();
+        const double display = ResogunWindowRefreshRate();
         const int n = DisplayMultiple(display, hz);
         return std::chrono::nanoseconds(s64(1e9 / (snap && n ? display / n : hz) + 0.5));
     }
-    // How many refreshes of a display at `display` Hz make one vblank at `hz`: 1 within 0.5 Hz,
-    // N (2 to 4) when the display runs within 0.5 Hz a refresh of N times the rate, else 0.
     static int DisplayMultiple(double display, double hz) {
-        if (display <= 0 || hz <= 0) return 0;
-        const int n = int(display / hz + 0.5);
-        return n >= 1 && n <= 4 && std::abs(display - n * hz) < 0.5 * n ? n : 0;
+        return ResogunDisplaySync::Multiple(display, hz);
     }
     bool IsCopyGpuBuffers() { static const auto value = Flag("RESOGUN_COPY_GPU_BUFFERS", false); return value; }
     bool IsDirectMemoryAccessEnabled() { static const auto value = Flag("RESOGUN_DIRECT_MEMORY_ACCESS", false); return value; }
