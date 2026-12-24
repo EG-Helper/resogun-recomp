@@ -157,6 +157,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         }
     } else if (key == "audio_volume") {
         v.audio_volume = std::clamp(i, 0, 100);
+    } else if (key == "ambience_volume") {
+        v.ambience_volume = value.empty() ? 100 : std::clamp(i, 0, 200);
     } else if (key == "audio_channels") {
         v.audio_channels = ParseAudioChannels(value);
     } else if (key == "render_resolution") {
@@ -202,6 +204,7 @@ std::vector<std::pair<std::string, std::string>> DisplayKeys() {
         {"hd_textures", g.hd_textures ? "1" : "0"},
         {"low_graphics", v.low_graphics_saved ? "1" : "0"},
         {"audio_volume", std::to_string(v.audio_volume.load())},
+        {"ambience_volume", std::to_string(v.ambience_volume.load())},
     };
     const int cheats = v.cheats;
     for (int c = 0; c < CheatCount; ++c) keys.emplace_back(CheatKeys[c], (cheats >> c) & 1 ? "1" : "0");
@@ -315,6 +318,7 @@ void Load() {
         {"RESOGUN_OUTPUT_RESOLUTION", "output_resolution"},
         {"RESOGUN_ASPECT_RATIO", "aspect_ratio"},
         {"RESOGUN_AUDIO_CHANNELS", "audio_channels"}, {"RESOGUN_AUDIO_VOLUME", "audio_volume"},
+        {"RESOGUN_AMBIENCE_VOLUME", "ambience_volume"},
         {"RESOGUN_SKIP_INTRO", "skip_intro"},     {"RESOGUN_FRAME_RATE", "frame_rate"},
         {"RESOGUN_TITLE_BACK_EXITS", "title_back_exits"},
         {"RESOGUN_MISS_SHOT_FLASH", "miss_shot_flash"},

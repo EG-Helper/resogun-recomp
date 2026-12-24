@@ -73,7 +73,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_LOGGING, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_FLASHLOG, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK, ID_PADBACK, ID_PRACTICE,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_FLASHLOG, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_AMBIENCE, ID_SPEAKERS, ID_TITLE_BACK, ID_PADBACK, ID_PRACTICE,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -588,6 +588,12 @@ const std::vector<Choice> lod_modes = {{L"Off (game's own)", "off"}, {L"Auto (sh
 const std::vector<Choice> volumes = {{L"100% (game's own level)", "100"}, {L"90%", "90"}, {L"80%", "80"}, {L"70%", "70"},
                                      {L"60%", "60"}, {L"50%", "50"}, {L"40%", "40"}, {L"30%", "30"}, {L"20%", "20"},
                                      {L"10%", "10"}, {L"Muted", "0"}};
+const std::vector<Choice> ambience_volumes = {
+    {L"200% (loudest)", "200"}, {L"190%", "190"}, {L"180%", "180"}, {L"170%", "170"},
+    {L"160%", "160"}, {L"150%", "150"}, {L"140%", "140"}, {L"130%", "130"}, {L"120%", "120"},
+    {L"110%", "110"}, {L"100% (game's own level)", "100"}, {L"90%", "90"}, {L"80%", "80"},
+    {L"70%", "70"}, {L"60%", "60"}, {L"50%", "50"}, {L"40%", "40"}, {L"30%", "30"}, {L"20%", "20"},
+    {L"10%", "10"}, {L"Muted", "0"}};
 const std::vector<Choice> speakers = {{L"Same as Windows", "auto"}, {L"Stereo", "stereo"}, {L"5.1", "5.1"}, {L"7.1", "7.1"}};
 const std::vector<Choice> deadzones = {{L"None (raw stick)", "0"}, {L"3%", "3"}, {L"6% (worn sticks)", "6"}, {L"10%", "10"},
                                        {L"15%", "15"}, {L"20%", "20"}};
@@ -745,6 +751,8 @@ const Help helps[] = {
         L"goes into a flash-....zip in the logs folder. Uses 100 to 200 MB of memory."},
     // Sound & controls
     {ID_VOLUME, L"Master volume", L"How loud the whole game is. 100% is its own level."},
+    {ID_AMBIENCE, L"Ambience volume", L"How loud the surroundings are: sea, wind, rain, birds and traffic. 100% is the game's own level. "
+        L"Can also be changed while playing, in the Display Settings (F10)."},
     {ID_SPEAKERS, L"Speakers", L"The speakers the game mixes its sound for."},
     {ID_DEADZONE, L"Stick dead zone", L"Ignores small movement near the middle of the stick. Try 6% for a worn stick that drifts."},
     {ID_OUTER, L"Stick outer zone", L"Reads the stick as fully pushed a little before its rim, for a stick that no longer gets there."},
@@ -2433,6 +2441,7 @@ void load_option_controls() {
     check(ID_LOWLAT, setting_on("low_latency", false));
     check(ID_RESPONSIVEBAR, setting_on("responsive_shot_bar", false));
     fill_combo(ID_VOLUME, volumes, settings.get("audio_volume", "100"));
+    fill_combo(ID_AMBIENCE, ambience_volumes, settings.get("ambience_volume", "100"));
     fill_combo(ID_SPEAKERS, speakers, settings.get("audio_channels", "auto"));
     fill_combo(ID_DEADZONE, deadzones, settings.get("pad_deadzone", "0"));
     fill_combo(ID_OUTER, outer_zones, settings.get("pad_outer_zone", "0"));
@@ -2492,6 +2501,7 @@ bool option_command(int id, int code) {
     case ID_LOWLAT: toggle("low_latency"); break;
     case ID_RESPONSIVEBAR: toggle("responsive_shot_bar"); break;
     case ID_VOLUME: pick("audio_volume", volumes); break;
+    case ID_AMBIENCE: pick("ambience_volume", ambience_volumes); break;
     case ID_SPEAKERS: pick("audio_channels", speakers); break;
     case ID_DEADZONE: pick("pad_deadzone", deadzones); break;
     case ID_OUTER: pick("pad_outer_zone", outer_zones); break;
@@ -2644,21 +2654,22 @@ void create_controls() {
 
     // Sound & controls
     row(PageControls, L"Master volume", 50, ID_VOLUME);
-    row(PageControls, L"Speakers", 84, ID_SPEAKERS);
-    add(PageControls, L"STATIC", L"Controller", SS_LEFT, 30, 114, 300, 32, 0, big_font);
-    row(PageControls, L"Stick dead zone", 146, ID_DEADZONE);
-    row(PageControls, L"Stick outer zone", 177, ID_OUTER);
-    row(PageControls, L"L2 / R2 press point", 208, ID_TRIGGER);
-    row(PageControls, L"Rumble", 239, ID_RUMBLE);
-    add(PageControls, L"BUTTON", L"Swap Cross and Circle", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 271, 300, 22, ID_SWAP);
-    add(PageControls, L"BUTTON", L"Skip the start-up logos", BS_AUTOCHECKBOX | WS_TABSTOP, 340, 271, 300, 22, ID_INTRO);
+    row(PageControls, L"Ambience volume", 79, ID_AMBIENCE);
+    row(PageControls, L"Speakers", 108, ID_SPEAKERS);
+    add(PageControls, L"STATIC", L"Controller", SS_LEFT, 30, 134, 300, 32, 0, big_font);
+    row(PageControls, L"Stick dead zone", 163, ID_DEADZONE);
+    row(PageControls, L"Stick outer zone", 192, ID_OUTER);
+    row(PageControls, L"L2 / R2 press point", 221, ID_TRIGGER);
+    row(PageControls, L"Rumble", 250, ID_RUMBLE);
+    add(PageControls, L"BUTTON", L"Swap Cross and Circle", BS_AUTOCHECKBOX | WS_TABSTOP, 30, 280, 300, 22, ID_SWAP);
+    add(PageControls, L"BUTTON", L"Skip the start-up logos", BS_AUTOCHECKBOX | WS_TABSTOP, 340, 280, 300, 22, ID_INTRO);
     add(PageControls, L"BUTTON", L"Back on the title screen asks to close the game", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 295, 640, 22, ID_TITLE_BACK);
+        30, 303, 640, 22, ID_TITLE_BACK);
     add(PageControls, L"BUTTON", L"The controller keeps working while another window is active", BS_AUTOCHECKBOX | WS_TABSTOP,
-        30, 319, 500, 22, ID_PADBACK);
+        30, 326, 500, 22, ID_PADBACK);
     // settings.ini practice_mode: the game's own Training redo in the other offline modes (src/runtime_game.c).
     add(PageControls, L"BUTTON", L"Practice mode: L3 + R3 together (or F7) takes your last shot again (never online)",
-        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 343, 500, 22, ID_PRACTICE);
+        BS_AUTOCHECKBOX | WS_TABSTOP, 30, 349, 500, 22, ID_PRACTICE);
     note_area(PageControls, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
                                  L"game.");
     add(PageControls, L"BUTTON", L"Open settings.ini", BS_PUSHBUTTON | WS_TABSTOP, 540, 336, 140, 28, ID_OPEN_SETTINGS);

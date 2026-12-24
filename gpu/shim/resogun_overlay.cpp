@@ -157,7 +157,7 @@ std::atomic<bool> cheats_open{false};
 int cheat_row = 0;
 bool cheats_dirty = false;
 // Everybody's Golf has no aspect ratio or frame rate patch (Resogun's rows), so those are not listed.
-enum DisplayRow : int { RowMode, RowResolution, RowMonitor, RowVsync, RowLatency, RowLow, RowRender, RowSixty, RowFrameGen, RowSharpen, RowSharpness, RowAniso, RowLod, RowSmaa, RowHd, RowHdr, RowVolume, RowCount };
+enum DisplayRow : int { RowMode, RowResolution, RowMonitor, RowVsync, RowLatency, RowLow, RowRender, RowSixty, RowFrameGen, RowSharpen, RowSharpness, RowAniso, RowLod, RowSmaa, RowHd, RowHdr, RowVolume, RowAmbience, RowCount };
 // The render heights the panel steps through (settings.ini render_height; 0 is the game's own).
 constexpr std::array<int, 8> kRenderHeights = {0, 540, 720, 1080, 1440, 1800, 2160, 2880};
 extern "C" int runtime_game_golf_set_render_height(int height);
@@ -430,6 +430,12 @@ void ChangeDisplayRow(int row, int delta) {
         s.audio_volume = next;
         break;
     }
+    case RowAmbience: { // the same, up to 200
+        const int next = std::clamp((s.ambience_volume.load() + 5) / 10 * 10 + delta * 10, 0, 200);
+        if (next == s.ambience_volume.load()) return;
+        s.ambience_volume = next;
+        break;
+    }
     default: return;
     }
     display_dirty = true;
@@ -592,6 +598,12 @@ DisplayRowText DisplayRowAt(int row) {
         return {"Master volume", v ? std::to_string(v) + "%" : std::string("Muted"),
                 "Volume of all the game's sound: music, effects and voices. 50% is 12 dB quieter than "
                 "100%, the game's own level. Applies at once."};
+    }
+    case RowAmbience: {
+        const int v = s.ambience_volume.load();
+        return {"Ambience volume", v ? std::to_string(v) + "%" : std::string("Muted"),
+                "Volume of the sounds around you on the courses: sea, wind, rain, birds and traffic. 100% is the "
+                "game's own level, 200% is 12 dB louder. Applies at once."};
     }
     default: return {"", "", ""};
     }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* libSceNgs2 (src/runtime_ngs2.c): a sampler voice with PCM blocks is mixed into the first render
- * buffer, reports its state, and ends when its blocks run out. */
+ * buffer at the game's levels and through its filters, reports its state, and ends when its blocks
+ * run out. */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +25,9 @@ int resogun_atrac9_decode(void *handle,const uint8_t *data,int size,float *out) 
     (void)handle; (void)data; (void)size; (void)out;
     return 0;
 }
+void (*runtime_read_hook)(const void *data,uint64_t bytes);
+static int ambience=100;
+int resogun_gpu_ambience_volume(void) { return ambience; }
 
 enum { GRAIN=256 };
 static uint64_t system_handle, rack, voice;
@@ -41,6 +45,54 @@ static uint32_t flags(void) {
 static void event(uint32_t id) {
     uint32_t param[3]={0xc,6,id};
     assert(ngs2_voice_control(voice,param)==0);
+}
+
+/* A sound file as the game reads it: `n` waves of 0x40 bytes each, channels[i] wide, looping or not. */
+typedef struct { uint32_t channels, looping, samples; } Wave;
+static uint8_t sound_file[0x8000];
+static uint32_t wave_at[200];
+static void put(uint32_t at,uint32_t v) { memcpy(sound_file+at,&v,4); }
+static uint32_t make_sound_file(const Wave *waves,uint32_t n) {
+    memset(sound_file,0,sizeof sound_file);
+    memcpy(sound_file,"SXDF",4);
+    memcpy(sound_file+0x60,"TONE",4); put(0x64,6); /* another chunk first, of a size that needs filling up */
+    const uint32_t table=0x70+8, records=table+8+4*n, bytes=8+4*n+0x2c*n, data=(table+bytes+3)&~3u;
+    memcpy(sound_file+0x70,"WAVE",4); put(0x74,bytes); put(table+4,n);
+    memcpy(sound_file+data,"DATA",4); put(data+4,n*0x40);
+    for (uint32_t i=0;i<n;++i) {
+        const uint32_t r=records+0x2c*i;
+        wave_at[i]=data+8+0x40*i;
+        put(table+8+4*i,r-(table+8+4*i));
+        put(r,1); put(r+4,0xff0021|waves[i].channels<<8); put(r+8,48000); put(r+0x14,waves[i].samples);
+        put(r+0x18,waves[i].looping ? 0x1c : UINT32_MAX); put(r+0x20,0x40); put(r+0x24,wave_at[i]-(r+0x24));
+    }
+    const uint32_t size=data+8+n*0x40;
+    put(8,size);
+    assert(size<=sizeof sound_file && wave_at[n-1]+0x40==size);
+    return size;
+}
+static int wave_is_ambience(uint32_t i) { return is_ambience(sound_file+wave_at[i]); }
+
+/* How loud (RMS over RMS) a tone of `hz` comes through filter 0 set to {type, fc, q, level}. */
+static float response(uint32_t type,float fc,float q,float level,float hz) {
+    static float tone[48000];
+    double in=0, sum=0;
+    for (int i=0;i<48000;++i) tone[i]=0.5f*sinf(6.2831853f*hz*(float)i/48000);
+    uint32_t setup[10]={0x28,0x10000000,0x18,1,48000,0,0,0,0,0}, block[8]={0,sizeof tone,0,0,0,0,0,0};
+    struct { uint32_t head[2]; const void *data; uint32_t flags, count; const void *blocks; } blocks={{0x20,0x10000001},tone,0,1,block};
+    struct { uint32_t head[2]; uint32_t index, location, type, mask; float value[5]; uint32_t reserved; } filter={{0x30,0x1000000a},0,0,type,0,{fc,q,level},0};
+    float left[8]={1.0f};
+    struct { uint32_t head[2]; uint32_t matrix, count; const float *levels; } matrix={{0x18,1},0,8,left};
+    assert(ngs2_voice_control(voice,setup)==0 && ngs2_voice_control(voice,&blocks)==0);
+    assert(ngs2_voice_control(voice,&matrix)==0 && ngs2_voice_control(voice,&filter)==0);
+    event(0);
+    for (int g=0;g<180;++g) {
+        assert(ngs2_voice_control(voice,&filter)==0); /* resent every frame, as the game does */
+        render();
+        for (int i=0;g>=90 && i<GRAIN;++i) { sum+=(double)out[i*8]*out[i*8]; in+=0.125*MASTER_LEVEL*MASTER_LEVEL; }
+    }
+    event(1);
+    return (float)sqrt(sum/in);
 }
 
 int main(void) {
@@ -135,6 +187,114 @@ int main(void) {
     render();
     assert(fabsf(out[0]-0.5f*MASTER_LEVEL)<1e-4f && fabsf(out[1]+0.25f*MASTER_LEVEL)<1e-4f && out[3]==0.0f);
     event(1);
+
+    /* The courses' background sounds have four channels: each input goes out at its own levels,
+       and one at zero is not heard. */
+    uint32_t quad_setup[10]={0x28,0x10000000,0x12,4,48000,0,0,0,0,0};
+    assert(ngs2_voice_control(voice,quad_setup)==0);
+    static int16_t quad[4*300];
+    for (int i=0;i<300;++i) for (int c=0;c<4;++c) quad[4*i+c]=(int16_t)(4096*(c+1));
+    uint32_t quad_block[8]={0,sizeof quad,0,0,0,0,0,0};
+    struct { uint32_t head[2]; const void *data; uint32_t flags, count; const void *blocks; } quad_blocks={{0x20,0x10000001},quad,0,1,quad_block};
+    float quad_levels[32]={0};
+    quad_levels[0*4+0]=0.5f; quad_levels[1*4+2]=0.25f; quad_levels[4*4+1]=1.0f; quad_levels[7*4+3]=0.125f;
+    struct { uint32_t head[2]; uint32_t matrix, count; const float *levels; } quad_matrix={{0x18,1},0,32,quad_levels};
+    assert(ngs2_voice_control(voice,&quad_matrix)==0 && ngs2_voice_control(voice,&quad_blocks)==0);
+    event(0);
+    render();
+    const float quad_out[8]={0.125f*0.5f,0.375f*0.25f,0,0,0.25f,0,0,0.5f*0.125f};
+    for (int o=0;o<8;++o) assert(fabsf(out[(GRAIN-1)*8+o]-quad_out[o]*MASTER_LEVEL)<1e-4f);
+    memset(quad_levels,0,sizeof quad_levels);
+    assert(ngs2_voice_control(voice,&quad_matrix)==0 && ngs2_voice_control(voice,&quad_blocks)==0);
+    event(0);
+    render();
+    for (int i=0;i<GRAIN*8;++i) assert(out[i]==0.0f);
+    event(1);
+
+    /* The ambience volume: a course's file is ambience but for the cup sounds (pairs of short mono
+       waves of equal length); of the file the courses share, the first 57 waves; other files nothing. */
+    const Wave course[8]={{4,1,5000},{1,0,700},{1,0,700},{1,0,900},{1,0,900},{1,0,800},{2,0,300},{2,0,300}};
+    uint32_t file_bytes=make_sound_file(course,8);
+    assert(runtime_read_hook==sound_file_read);
+    runtime_read_hook(sound_file,file_bytes);
+    for (uint32_t i=0;i<8;++i) assert(wave_is_ambience(i)==!(i>=1 && i<=4));
+    assert(!is_ambience(sound_file) && !is_ambience(sound_file+file_bytes) && !is_ambience(sound_file-1));
+    static Wave shared[120];
+    for (uint32_t i=0;i<120;++i) shared[i]=(Wave){i==3 ? 4 : 1,i<60,1000+i/2};
+    file_bytes=make_sound_file(shared,120);
+    runtime_read_hook(sound_file,file_bytes); /* read over the last one: that one is forgotten */
+    for (uint32_t i=0;i<120;++i) assert(wave_is_ambience(i)==(i<57));
+    shared[3].channels=1;
+    file_bytes=make_sound_file(shared,120);
+    runtime_read_hook(sound_file,file_bytes);
+    for (uint32_t i=0;i<120;++i) assert(!wave_is_ambience(i));
+    const Wave effects[3]={{1,1,500},{1,1,600},{2,0,700}};
+    file_bytes=make_sound_file(effects,3);
+    runtime_read_hook(sound_file,file_bytes);
+    for (uint32_t i=0;i<3;++i) assert(!wave_is_ambience(i));
+    /* Part of a file, or a damaged one, marks nothing and reads nothing past its end. */
+    file_bytes=make_sound_file(course,8);
+    for (uint32_t have=0;have<file_bytes;have+=4) {
+        uint8_t *part=malloc(have+1);
+        memcpy(part,sound_file,have);
+        runtime_read_hook(part,have);
+        assert(!is_ambience(part+wave_at[0]) || have>=wave_at[0]-8);
+        free(part);
+    }
+    put(0x70+8+4,0x7fffffff);
+    runtime_read_hook(sound_file,file_bytes);
+    for (uint32_t i=0;i<8;++i) assert(!wave_is_ambience(i));
+
+    /* Only those sounds follow it, squared: 50 is a quarter, 200 four times, 0 nothing. */
+    file_bytes=make_sound_file(course,8);
+    runtime_read_hook(sound_file,file_bytes);
+    uint32_t loop_setup[10]={0x28,0x10000000,TYPE_VAG,1,48000,0,0,0,0,0}, loop_block[8]={0,0x40,UINT32_MAX,0,0,0,0,0};
+    float one[8]={0.1f}; /* quiet enough for 200: the mixer stops at 1 */
+    struct { uint32_t head[2]; uint32_t matrix, count; const float *levels; } one_matrix={{0x18,1},0,8,one};
+    float peaks[2][4];
+    for (int cup=0;cup<2;++cup) {
+        for (int i=2;i<0x40;++i) if (i%16>1) sound_file[wave_at[cup]+(uint32_t)i]=(uint8_t)(i*37);
+        struct { uint32_t head[2]; const void *data; uint32_t flags, count; const void *blocks; } loop_blocks={{0x20,0x10000001},sound_file+wave_at[cup],0,1,loop_block};
+        static const int volumes[4]={100,50,200,0};
+        for (int k=0;k<4;++k) {
+            ambience=volumes[k];
+            assert(ngs2_voice_control(voice,loop_setup)==0 && ngs2_voice_control(voice,&one_matrix)==0 && ngs2_voice_control(voice,&loop_blocks)==0);
+            event(0);
+            render();
+            float peak=0;
+            for (int i=0;i<GRAIN;++i) if (fabsf(out[i*8])>peak) peak=fabsf(out[i*8]);
+            peaks[cup][k]=peak;
+            event(1);
+        }
+    }
+    ambience=100;
+    assert(peaks[0][0]>0.001f && fabsf(peaks[0][1]/peaks[0][0]-0.25f)<1e-3f && fabsf(peaks[0][2]/peaks[0][0]-4.0f)<1e-3f && peaks[0][3]==0.0f);
+    assert(peaks[1][0]>0.001f && peaks[1][1]==peaks[1][0] && peaks[1][2]==peaks[1][0] && peaks[1][3]==peaks[1][0]);
+
+    /* Filters: a low shelf turns the lows down to its level and leaves the highs, a high shelf the
+       other way round, a peaking one acts around its frequency; the plain types pass one side. */
+    #define NEAR(value,wanted) assert(fabsf((value)-(wanted))<0.03f)
+    NEAR(response(FILTER_LOW_SHELF,1000,0.7f,0.25f,60),0.25f);
+    NEAR(response(FILTER_LOW_SHELF,1000,0.7f,0.25f,15000),1.0f);
+    NEAR(response(FILTER_LOW_SHELF,1000,0.7f,0.25f,1000),0.5f);
+    NEAR(response(FILTER_HIGH_SHELF,1000,0.7f,0.25f,60),1.0f);
+    NEAR(response(FILTER_HIGH_SHELF,1000,0.7f,0.25f,15000),0.25f);
+    NEAR(response(FILTER_PEAKING,2000,1.0f,0.1f,2000),0.1f);
+    NEAR(response(FILTER_PEAKING,2000,1.0f,0.1f,60),1.0f);
+    NEAR(response(FILTER_LOWPASS,1000,0.7071f,0,60),1.0f);
+    NEAR(response(FILTER_LOWPASS,1000,0.7071f,0,12000),0.0f);
+    NEAR(response(FILTER_HIGHPASS,1000,0.7071f,0,60),0.0f);
+    NEAR(response(FILTER_HIGHPASS,1000,0.7071f,0,12000),1.0f);
+    NEAR(response(FILTER_BANDPASS_PEAK,1000,1.0f,0,1000),1.0f);
+    NEAR(response(FILTER_NOTCH,1000,1.0f,0,1000),0.0f);
+    NEAR(response(FILTER_LOWPASS_1,1000,0,0,60),1.0f);
+    NEAR(response(FILTER_LOWPASS_1,1000,0,0,1000),0.7071f);
+    NEAR(response(FILTER_HIGHPASS_1,1000,0,0,1000),0.7071f);
+    NEAR(response(FILTER_OFF,1000,1.0f,0.5f,1000),1.0f);
+    NEAR(response(99,1000,1.0f,0.5f,1000),1.0f); /* unknown: left alone */
+    /* The next sound in the slot starts without them, and a level of zero is no NaN. */
+    assert(response(FILTER_LOW_SHELF,750,0.7244f,0,60)<0.01f);
+    assert(ngs2_voice_control(voice,quad_setup)==0 && sampler_voice(voice)->num_filters==0);
 
     assert(ngs2_rack_destroy(rack,NULL)==0);
     assert(ngs2_system_destroy(system_handle,NULL)==0);

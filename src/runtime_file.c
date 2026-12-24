@@ -446,6 +446,8 @@ static ssize_t finish_short_read(int fd,int h,unsigned char *buffer,uint64_t siz
     if (!done) errno=error;
     return done ? (ssize_t)done : n;
 }
+/* Told about each read from the start of a file, with what was read (src/runtime_ngs2.c). */
+void (*runtime_read_hook)(const void *data,uint64_t bytes);
 static int64_t do_read(int fd,void *buffer,uint64_t size) {
     int device=device_of(fd);
     if (device) { touch_for_write(buffer,size); return device_read(device,buffer,size); }
@@ -461,6 +463,7 @@ static int64_t do_read(int fd,void *buffer,uint64_t size) {
     }
     runtime_wait_end("file read",wait_start,"bytes",(long long)size);
     if (n<0) { if (file_trace()) printf("File trace: read(fd %d %s, %llu) failed, errno %d\n",fd,traced_path(fd),(unsigned long long)size,errno); return -errno; }
+    if (runtime_read_hook && !start) runtime_read_hook(buffer,(uint64_t)n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }
@@ -475,6 +478,7 @@ static int64_t do_pread(int fd,void *buffer,uint64_t size,int64_t offset) {
     if (n<(ssize_t)size) n=finish_short_read(fd,h,buffer,size,offset,n);
     runtime_wait_end("file pread",wait_start,"bytes",(long long)size);
     if (n<0) { if (file_trace()) printf("File trace: pread(fd %d %s, %llu @%lld) failed, errno %d\n",fd,traced_path(fd),(unsigned long long)size,(long long)offset,errno); return -errno; }
+    if (runtime_read_hook && !offset) runtime_read_hook(buffer,(uint64_t)n);
     __atomic_add_fetch(&reads,1,__ATOMIC_RELAXED); __atomic_add_fetch(&bytes_read,(uint64_t)n,__ATOMIC_RELAXED);
     return n;
 }

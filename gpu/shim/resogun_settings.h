@@ -242,6 +242,9 @@ struct Values {
     std::atomic<int> audio_channels{AudioChannelsAuto};
     /// Master volume of the game's audio, 0..100 percent (settings.ini audio_volume); live, applied per buffer.
     std::atomic<int> audio_volume{100};
+    /// Volume of the surroundings' sounds (sea, wind, rain, birds), 0..200 percent of the game's own level
+    /// (settings.ini ambience_volume); live, applied per buffer (src/runtime_ngs2.c).
+    std::atomic<int> ambience_volume{100};
     /// RenderResolution, 4k by default; read once, before the game starts.
     int startup_render_resolution = Render4k;
     /// What the Display Settings pages save for the next start.

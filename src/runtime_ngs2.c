@@ -8,6 +8,8 @@
  * game never reads the buffer Ngs2 would have allocated; rack and system state lives on the host).
  * Buffer sizes reported by RackQueryBufferSize are this runtime's own: Sony's are not known. */
 #include "runtime.h"
+#include "gpu/resogun_gpu.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -81,15 +83,15 @@ static int find_rack(uint64_t h,int kind) {
 }
 
 /* The sampler mixer, first version: every playing sampler voice is decoded (16-bit or float PCM, or
- * ATRAC9 through resogun_atrac9_*), resampled by its pitch and added to the system's first render
- * buffer at one fixed level. Not done yet: patches, port volumes and matrices, submixers, effects,
- * envelopes and filters, so the balance between sounds is not the game's. */
+ * ATRAC9 through resogun_atrac9_*), resampled by its pitch, sent through its filters and added to
+ * the system's first render buffer at its matrix levels and port 0 volume. Not done yet: patches,
+ * submixers (the volumes and effects of the game's buses) and envelopes. */
 void *resogun_atrac9_open(const uint8_t config[4],int *channels,int *superframe_bytes,int *superframe_samples);
 void resogun_atrac9_close(void *handle);
 void resogun_atrac9_reset(void *handle);
 int resogun_atrac9_decode(void *handle,const uint8_t *data,int size,float *out);
 
-enum { MAX_BLOCKS=16, MAX_CHANNELS=8, DECODE_FRAMES=2048, TYPE_PCM16=0x12, TYPE_FLOAT=0x18, TYPE_VAG=0x1c, TYPE_ATRAC9=0x40 };
+enum { MAX_BLOCKS=16, MAX_CHANNELS=8, MAX_FILTERS=8, DECODE_FRAMES=2048, TYPE_PCM16=0x12, TYPE_FLOAT=0x18, TYPE_VAG=0x1c, TYPE_ATRAC9=0x40 };
 enum { CODEC_NONE, CODEC_PCM16, CODEC_FLOAT, CODEC_ATRAC9, CODEC_VAG };
 static const float hevag_coefs[128][4]={
 #include "hevag_coefs.inc"
@@ -97,8 +99,99 @@ static const float hevag_coefs[128][4]={
 #define MIX_LEVEL 0.35f /* a voice the game gave no matrix levels */
 #define MASTER_LEVEL 0.8f
 typedef struct { const uint8_t *data; uint32_t size, repeats, skip, samples; uint64_t user; } Block;
+
+/* The ambience volume (settings ambience_volume, percent) is for the sounds of the surroundings only,
+ * and the game sends those to the same mixer input as menu clicks and small effects. What tells them
+ * apart is the sound file they come from. A sound file (magic SXDF, its size at 8) is read into memory
+ * in one go and its waves are played from there, so each one read is noted (sound_file_read, called by
+ * the file functions through runtime_read_hook) with the part of it that is ambience:
+ * - a course's own file: under 100 waves, and looping ones with four channels or more between them, the
+ *   background that surrounds the player. All of it, except the sounds of the ball dropping into the cup
+ *   that three courses bring along: short mono waves in pairs of equal length.
+ * - the file all courses share: over 100 waves, a four-channel loop among them. Its first
+ *   SHARED_AMBIENCE waves are wind, rain, water, birds and far traffic; the rest are carts and the hole.
+ * Any other file has none. The WAVE chunk: {count, offsets[]}, each offset from its own place to a record
+ * {flags, format | channels<<8, rate, ?, ?, samples, loop start or -1, loop end, bytes, offset of the
+ * data from its own place}; the waves lie in the file in the order of the records. */
+enum { MAX_SOUND_FILES=32, SMALL_SOUND_FILE=100, SHARED_AMBIENCE=57 };
+typedef struct { const uint8_t *base; uint32_t size, from, to, cup_from, cup_to; } SoundFile;
+static SoundFile sound_files[MAX_SOUND_FILES];
+static uint32_t next_sound_file;
+static uint32_t u32_at(const uint8_t *p) { uint32_t v; memcpy(&v,p,4); return v; }
+/* Fills in from..to and cup_from..cup_to (offsets in the file) from its first `have` bytes. */
+static void sound_file_parse(SoundFile *f,uint64_t have) {
+    const uint8_t *b=f->base;
+    uint64_t at=0x60, table=0, table_end=0;
+    while (at+8<=have && memcmp(b+at,"DATA",4)) { /* chunks: {name, bytes}, each on the next multiple of 4 */
+        if (!memcmp(b+at,"WAVE",4)) { table=at+8; table_end=table+u32_at(b+at+4); }
+        at=(at+8+u32_at(b+at+4)+3)&~3ull;
+    }
+    if (!table || table_end>have || table+8>table_end) return;
+    const uint32_t n=u32_at(b+table+4);
+    if (!n || n>(table_end-table-8)/4) return;
+    uint32_t looped=0, first=0, end=0, shared_end=0, cup_from=0, cup_to=0, last_samples=0, last_start=0; int bed=0;
+    for (uint32_t i=0;i<n;++i) {
+        const uint64_t slot=table+8+4*(uint64_t)i, r=slot+u32_at(b+slot);
+        if (r+0x28>table_end) return;
+        const uint32_t channels=b[r+5], samples=u32_at(b+r+0x14), loop=u32_at(b+r+0x18)!=UINT32_MAX;
+        const uint64_t start=r+0x24+u32_at(b+r+0x24), stop=start+u32_at(b+r+0x20);
+        if (stop>f->size) return;
+        if (loop) { looped+=channels; bed|=channels==4; }
+        if (!i) first=(uint32_t)start;
+        if (i==SHARED_AMBIENCE) shared_end=(uint32_t)start;
+        if (stop>end) end=(uint32_t)stop;
+        const int is_short=!loop && channels==1 && samples<96000;
+        if (is_short && samples==last_samples) { if (!cup_to) cup_from=last_start; cup_to=(uint32_t)stop; }
+        last_samples=is_short ? samples : 0; last_start=(uint32_t)start;
+    }
+    if (n<SMALL_SOUND_FILE && looped>=4) { f->from=first; f->to=end; f->cup_from=cup_from; f->cup_to=cup_to; }
+    else if (n>=SMALL_SOUND_FILE && bed) { f->from=first; f->to=shared_end; }
+}
+/* A read from the start of a file: notes a sound file and forgets the ones it was read over. */
+static void sound_file_read(const void *data,uint64_t bytes) {
+    if (bytes<0x68 || memcmp(data,"SXDF",4)) return;
+    SoundFile f={.base=data,.size=u32_at((const uint8_t *)data+8)};
+    if (f.size<bytes) return;
+    sound_file_parse(&f,bytes);
+    pthread_mutex_lock(&lock);
+    for (int i=0;i<MAX_SOUND_FILES;++i) {
+        SoundFile *o=&sound_files[i];
+        if (o->base && o->base<f.base+f.size && f.base<o->base+o->size) memset(o,0,sizeof *o);
+    }
+    int slot=-1;
+    for (int i=0;i<MAX_SOUND_FILES && slot<0;++i) if (!sound_files[i].base) slot=i;
+    if (slot<0) slot=(int)(next_sound_file++%MAX_SOUND_FILES);
+    sound_files[slot]=f;
+    pthread_mutex_unlock(&lock);
+    static int trace=-1;
+    if (trace<0) { const char *e=getenv("RESOGUN_NGS2_TRACE"); trace=e && e[0]=='1'; }
+    if (trace) printf("Runtime: sound file of %u bytes (%llu read at once), ambience %#x..%#x without %#x..%#x\n",
+                      f.size,(unsigned long long)bytes,f.from,f.to,f.cup_from,f.cup_to);
+}
+/* Called with the lock held. */
+static int is_ambience(const uint8_t *data) {
+    for (int i=0;i<MAX_SOUND_FILES;++i) {
+        const SoundFile *f=&sound_files[i];
+        if (!f->base || data<f->base || data>=f->base+f->size) continue;
+        const uint32_t at=(uint32_t)(data-f->base);
+        return at>=f->from && at<f->to && !(at>=f->cup_from && at<f->cup_to);
+    }
+    return 0;
+}
+/* Its gain: squared like the master volume, so 100 is the game's own level and 200 is +12 dB. */
+static float ambience_gain(void) {
+    const int v=resogun_gpu_ambience_volume();
+    const float x=(float)(v<0 ? 0 : v>200 ? 200 : v)/100.0f;
+    return x*x;
+}
+/* One filter of a voice (id 0x1000000a): y = b0 x + b1 x1 + b2 x2 + a1 y1 + a2 y2 per channel. */
+typedef struct {
+    uint32_t type, mask; float fc, q, level;
+    float b0, b1, b2, a1, a2;
+    struct { float x1, x2, y1, y2; } past[MAX_CHANNELS];
+} Filter;
 typedef struct Voice {
-    int codec, playing, paused, primed;
+    int codec, playing, paused, primed, ambience;
     uint32_t type, channels, rate;
     Block blocks[MAX_BLOCKS];
     uint32_t num_blocks, block, repeat, byte_pos, skip, left; int limited, entered;
@@ -107,7 +200,8 @@ typedef struct Voice {
     void *atrac9; int superframe_bytes, superframe_samples;
     int32_t history[MAX_CHANNELS][4];
     /* Matrix 0 (a gain per input channel and output channel) and the volume of port 0. */
-    float matrix[2][MAX_CHANNELS], volume; int has_matrix, has_volume;
+    float matrix[MAX_CHANNELS][MAX_CHANNELS], volume; int has_matrix, has_volume;
+    Filter filters[MAX_FILTERS]; uint32_t num_filters; /* the highest index in use, plus one */
     float *decoded; uint32_t decoded_count, decoded_pos;
     uint64_t decoded_samples, decoded_bytes;
 } Voice;
@@ -192,10 +286,66 @@ static int voice_frame(Voice *v,float *out) {
     ++v->decoded_pos; ++v->decoded_samples;
     return 1;
 }
+/* The coefficients of a filter type for a corner frequency, a Q and a level (linear gain). The types
+ * and their limits are those of the game's own biquads (0x109acd0-0x109b0c0, an insert effect fed by
+ * the same parameters; its table at 0x124cef0 gives the Ngs2 numbers): the RBJ cookbook's, with
+ * A = sqrt(level). 0x20 brings its coefficients along instead. */
+enum { FILTER_OFF=0, FILTER_LOWPASS=1, FILTER_HIGHPASS=2, FILTER_BANDPASS=3, FILTER_BANDPASS_PEAK=4, FILTER_NOTCH=5,
+       FILTER_LOW_SHELF=6, FILTER_HIGH_SHELF=7, FILTER_PEAKING=8, FILTER_LOWPASS_1=9, FILTER_HIGHPASS_1=10, FILTER_DIRECT=0x20 };
+static float clampf(float x,float lo,float hi) { return x>lo ? (x<hi ? x : hi) : lo; } /* NaN: lo */
+static void filter_design(Filter *f,uint32_t system_rate) {
+    const float w=clampf(f->fc/(float)system_rate,0.001f,0.499f)*6.2831853f, sn=sinf(w), cs=cosf(w);
+    const float alpha=sn/(2*clampf(f->q,1e-4f,32.0f)), A=sqrtf(clampf(f->level,1e-4f,8.0f)), beta=2*sqrtf(A)*alpha;
+    float a0=1, a1=0, a2=0, b0=1, b1=0, b2=0;
+    switch (f->type) {
+    case FILTER_LOWPASS: b0=b2=(1-cs)/2; b1=1-cs; break;
+    case FILTER_HIGHPASS: b0=b2=(1+cs)/2; b1=-(1+cs); break;
+    case FILTER_BANDPASS: b0=sn/2; b2=-b0; break;
+    case FILTER_BANDPASS_PEAK: b0=alpha; b2=-alpha; break;
+    case FILTER_NOTCH: b1=-2*cs; b2=1; break;
+    case FILTER_PEAKING: b0=1+alpha*A; b1=-2*cs; b2=1-alpha*A; a0=1+alpha/A; a1=b1; a2=1-alpha/A; break;
+    case FILTER_LOW_SHELF:
+        b0=A*((A+1)-(A-1)*cs+beta); b1=2*A*((A-1)-(A+1)*cs); b2=A*((A+1)-(A-1)*cs-beta);
+        a0=(A+1)+(A-1)*cs+beta; a1=-2*((A-1)+(A+1)*cs); a2=(A+1)+(A-1)*cs-beta; break;
+    case FILTER_HIGH_SHELF:
+        b0=A*((A+1)+(A-1)*cs+beta); b1=-2*A*((A-1)+(A+1)*cs); b2=A*((A+1)+(A-1)*cs-beta);
+        a0=(A+1)-(A-1)*cs+beta; a1=2*((A-1)-(A+1)*cs); a2=(A+1)-(A-1)*cs-beta; break;
+    case FILTER_LOWPASS_1: b0=b1=sn; a0=sn+cs+1; a1=sn-cs-1; break;
+    case FILTER_HIGHPASS_1: b0=1+cs; b1=-b0; a0=sn+cs+1; a1=sn-cs-1; break;
+    default: f->type=FILTER_OFF; break;
+    }
+    if (f->type>=FILTER_LOWPASS && f->type<=FILTER_NOTCH) { a0=1+alpha; a1=-2*cs; a2=1-alpha; }
+    f->b0=b0/a0; f->b1=b1/a0; f->b2=b2/a0; f->a1=-a1/a0; f->a2=-a2/a0;
+}
+/* Filter (id 0x1000000a): {index, location, type, channel mask, fc, q, level} or, for type 0x20, the
+ * five coefficients. The game resends a moving sound's filters every frame (they follow the
+ * distance), so the history stays. Every filter runs on the resampled voice, before its levels;
+ * the game only ever sends location 0 and mask 0 (every channel). */
+static void voice_filter(Voice *v,const uint8_t *param,uint32_t system_rate) {
+    uint32_t head[4]; float value[5];
+    memcpy(head,param+8,sizeof head); memcpy(value,param+24,sizeof value);
+    if (head[0]>=MAX_FILTERS) return;
+    Filter *f=&v->filters[head[0]];
+    if (f->type!=head[2]) memset(f,0,sizeof *f);
+    f->type=head[2]; f->mask=head[3];
+    if (f->type==FILTER_DIRECT) { f->b0=value[0]; f->b1=value[1]; f->b2=value[2]; f->a1=value[3]; f->a2=value[4]; }
+    else if (f->fc!=value[0] || f->q!=value[1] || f->level!=value[2] || f->b0==0.0f) {
+        f->fc=value[0]; f->q=value[1]; f->level=value[2];
+        filter_design(f,system_rate);
+    }
+    if (f->type && v->num_filters<=head[0]) v->num_filters=head[0]+1;
+}
+static float filter_run(Filter *f,uint32_t c,float x) {
+    float x1=f->past[c].x1, y1=f->past[c].y1, y=f->b0*x+f->b1*x1+f->b2*f->past[c].x2+f->a1*y1+f->a2*f->past[c].y2;
+    if (!(fabsf(y)>1e-15f)) y=0; /* no denormals once the sound is over (they are slow), and no NaN kept */
+    f->past[c].x2=x1; f->past[c].x1=x; f->past[c].y2=y1; f->past[c].y1=y;
+    return y;
+}
 /* Adds `frames` frames of the voice to mix (interleaved, MAX_CHANNELS wide). */
 static void voice_mix(Voice *v,float *mix,uint32_t frames,uint32_t system_rate) {
     if (!v->playing || v->paused || v->codec==CODEC_NONE) return;
     double step=(double)(v->pitch>0 ? v->pitch : 1.0f)*v->rate/system_rate;
+    const float around=v->ambience ? ambience_gain() : 1.0f;
     if (!v->primed) {
         if (!voice_frame(v,v->frame[0])) { v->playing=0; return; }
         if (!voice_frame(v,v->frame[1])) memcpy(v->frame[1],v->frame[0],sizeof v->frame[0]);
@@ -207,18 +357,19 @@ static void voice_mix(Voice *v,float *mix,uint32_t frames,uint32_t system_rate) 
             if (!voice_frame(v,v->frame[1])) { v->playing=0; return; }
             v->phase-=1.0;
         }
-        float t=(float)v->phase, *out=mix+(size_t)i*MAX_CHANNELS;
-        if (v->has_matrix && v->channels<=2) {
-            float gain=(v->has_volume ? v->volume : 1.0f)*MASTER_LEVEL;
-            for (uint32_t c=0;c<v->channels;++c) {
-                float s=(v->frame[0][c]+(v->frame[1][c]-v->frame[0][c])*t)*gain;
-                for (int o=0;o<MAX_CHANNELS;++o) out[o]+=s*v->matrix[c][o];
-            }
+        float t=(float)v->phase, *out=mix+(size_t)i*MAX_CHANNELS, in[MAX_CHANNELS];
+        for (uint32_t c=0;c<v->channels;++c) in[c]=v->frame[0][c]+(v->frame[1][c]-v->frame[0][c])*t;
+        for (uint32_t k=0;k<v->num_filters;++k) {
+            Filter *f=&v->filters[k];
+            if (f->type) for (uint32_t c=0;c<v->channels;++c) if (!f->mask || f->mask>>c&1) in[c]=filter_run(f,c,in[c]);
+        }
+        if (v->has_matrix) {
+            const float gain=(v->has_volume ? v->volume : 1.0f)*MASTER_LEVEL*around;
+            for (uint32_t c=0;c<v->channels;++c)
+                for (int o=0;o<MAX_CHANNELS;++o) out[o]+=in[c]*gain*v->matrix[c][o];
         } else if (v->channels==1) {
-            float s=(v->frame[0][0]+(v->frame[1][0]-v->frame[0][0])*t)*MIX_LEVEL*0.7071f;
-            out[0]+=s; out[1]+=s;
-        } else for (uint32_t c=0;c<v->channels;++c)
-            out[c]+=(v->frame[0][c]+(v->frame[1][c]-v->frame[0][c])*t)*MIX_LEVEL;
+            out[0]+=in[0]*MIX_LEVEL*0.7071f*around; out[1]+=in[0]*MIX_LEVEL*0.7071f*around;
+        } else for (uint32_t c=0;c<v->channels;++c) out[c]+=in[c]*MIX_LEVEL*around;
         v->phase+=step;
     }
 }
@@ -227,7 +378,7 @@ static void voice_mix(Voice *v,float *mix,uint32_t frames,uint32_t system_rate) 
 static void voice_setup(Voice *v,const uint8_t *param) {
     uint32_t format[4];
     memcpy(format,param+8,sizeof format);
-    float matrix[2][MAX_CHANNELS], volume=v->volume; int has_matrix=v->has_matrix, has_volume=v->has_volume;
+    float matrix[MAX_CHANNELS][MAX_CHANNELS], volume=v->volume; int has_matrix=v->has_matrix, has_volume=v->has_volume;
     memcpy(matrix,v->matrix,sizeof matrix);
     voice_release(v);
     memcpy(v->matrix,matrix,sizeof matrix); v->volume=volume; v->has_matrix=has_matrix; v->has_volume=has_volume;
@@ -268,6 +419,7 @@ static void voice_blocks(Voice *v,const uint8_t *param) {
         Block *to=&v->blocks[v->num_blocks++];
         to->data=data+b[0]; to->size=b[1]; to->repeats=b[2]; to->skip=b[3]; to->samples=b[4];
         memcpy(&to->user,b+6,8);
+        v->ambience=v->type==TYPE_VAG && is_ambience(to->data); /* every sound of a sound file is HE-VAG */
     }
 }
 /* Event (id 6): 0 starts the voice from its first block, 1 to 3 end it, 4 pauses, 5 resumes. */
@@ -276,6 +428,7 @@ static void voice_event(Voice *v,uint32_t event) {
         v->playing=1; v->paused=0; v->primed=0; v->block=v->repeat=0; v->entered=0;
         v->decoded_pos=v->decoded_count=0; v->decoded_samples=v->decoded_bytes=0; v->phase=0;
         memset(v->history,0,sizeof v->history);
+        for (uint32_t k=0;k<v->num_filters;++k) memset(v->filters[k].past,0,sizeof v->filters[k].past);
         if (v->atrac9) resogun_atrac9_reset(v->atrac9);
     } else if (event<=3) v->playing=0;
     else if (event==4) v->paused=1;
@@ -318,6 +471,7 @@ static int32_t check_rack(uint32_t id,const Ngs2RackOption *o) {
 }
 
 static int32_t system_create(const Ngs2SystemOption *option,uint64_t *out) {
+    runtime_read_hook=sound_file_read;
     if (!out) return NGS2_INVALID_OUT_ADDRESS;
     if (!option) return NGS2_INVALID_OPTION_ADDRESS;
     int32_t error=check_system_option(option);
@@ -463,9 +617,9 @@ static Voice *sampler_voice(uint64_t voice) {
     if (slot<0 || !racks[slot].voices || handle_voice(voice)>=racks[slot].max_voices) return NULL;
     return &racks[slot].voices[handle_voice(voice)];
 }
-/* sceNgs2VoiceControl(voice, parameter list): sampler setup, waveform blocks, pitch and events
- * drive the mixer; every other parameter (patch, volumes, filters, other racks) is accepted and
- * not applied yet. */
+/* sceNgs2VoiceControl(voice, parameter list): sampler setup, waveform blocks, pitch,
+ * filters, matrix levels, the port 0 volume and events drive the mixer; every other parameter
+ * (patches, the other ports, envelopes, other racks) is accepted and not applied yet. */
 static ABI int32_t ngs2_voice_control(uint64_t voice,const void *params) {
     int32_t error=check_voice(voice);
     if (error || !params) return error;
@@ -479,6 +633,7 @@ static ABI int32_t ngs2_voice_control(uint64_t voice,const void *params) {
         if (id==0x10000000 && size>=0x28) voice_setup(v,p);
         else if (id==0x10000001 && size>=0x20) voice_blocks(v,p);
         else if (id==0x10000005 && size>=0x10) memcpy(&v->pitch,p+8,4);
+        else if (id==0x1000000a && size>=0x30) voice_filter(v,p,systems[racks[handle_slot(voice)].system].sample_rate);
         else if (id==6 && size>=0xc) { uint32_t event; memcpy(&event,p+8,4); voice_event(v,event); }
         else if (id==1 && size>=0x18) {
             /* Matrix levels {matrixId, numLevels, aLevel}: 8 output gains per input channel. */
@@ -494,11 +649,12 @@ static ABI int32_t ngs2_voice_control(uint64_t voice,const void *params) {
             }
             /* The game sends 8 outputs times n inputs, output-major: levels[out*n+in] (the
                transposition at 0x109def9-0x109e499). Reading it input-major sent a stereo
-               voice's right gains to the left output and left the right ear silent. */
+               voice's right gains to the left output and left the right ear silent. Every input
+               counts: the courses' background sounds have four. */
             if (!matrix && levels && count>=MAX_CHANNELS && count%MAX_CHANNELS==0) {
                 uint32_t n=count/MAX_CHANNELS;
                 memset(v->matrix,0,sizeof v->matrix);
-                for (uint32_t in=0;in<n && in<2;++in)
+                for (uint32_t in=0;in<n && in<MAX_CHANNELS;++in)
                     for (int o=0;o<MAX_CHANNELS;++o) v->matrix[in][o]=levels[(size_t)o*n+in];
                 v->has_matrix=1;
             }

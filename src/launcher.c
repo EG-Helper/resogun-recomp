@@ -421,6 +421,7 @@ static int quiet_exit(unsigned long code) {
 typedef struct { const char *flag, *suffix; int path; } Setting;
 static const Setting settings[] = {
     {"--amd-paths-off", "AMD_PATHS_OFF", 0},
+    {"--ambience-volume", "AMBIENCE_VOLUME", 0},
     {"--anisotropy", "ANISOTROPY", 0},
     {"--aspect-ratio", "ASPECT_RATIO", 0},
     {"--async-fences", "ASYNC_FENCES", 0},

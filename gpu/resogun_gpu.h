@@ -105,6 +105,9 @@ void resogun_gpu_common_dialog_initialized(void);
 int resogun_gpu_audio_channels(void);
 /* Master volume of the game's audio, 0..100 percent (settings.ini audio_volume), read live. */
 int resogun_gpu_audio_volume(void);
+/* Volume of the surroundings' sounds (sea, wind, rain, birds), 0..200 percent of the game's own level
+ * (settings.ini ambience_volume), read live. */
+int resogun_gpu_ambience_volume(void);
 /* Number of symbols registered by the vendored libraries (diagnostics). */
 unsigned resogun_gpu_symbol_count(void);
 /* Yields of threads waiting for guest memory copies (CPU report). */
