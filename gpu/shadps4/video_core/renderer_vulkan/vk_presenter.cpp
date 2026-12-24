@@ -13,6 +13,7 @@
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "resogun_overlay.h"
+#include "resogun_flash_log.h"
 #include "resogun_graphics.h"
 #include "resogun_settings.h"
 #include "resogun_streamline.h"
@@ -376,6 +377,17 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     rcas_pass.Create(device, instance.GetAllocator(), swapchain.GetSurfaceFormat().format);
     smaa_pass.Create(device, instance.GetAllocator());
     ResogunOverlay::Init(instance, swapchain.GetSurfaceFormat().format, num_images);
+    // resogun: the flash log, from before the game's first image on. Beside the GPU's folder: data/log.
+    if (const auto& settings = ResogunSettings::Get(); settings.flash_log) {
+        const char* user = std::getenv("RESOGUN_GPU_USER_DIR");
+        const auto folder = std::filesystem::path(user && user[0] ? user : "user").parent_path() / "log";
+        ResogunFlashLog::Get().Start(
+            folder,
+            fmt::format("{}, driver {}, render height {}, vsync {}, low latency {}, shader pop-in {}", instance.GetModelName(),
+                        instance.GetDriverVersionName(), settings.render_height.load(), settings.vsync.load(),
+                        settings.low_latency.load(), settings.shader_pop_in.load()),
+            [](const char* text, int milliseconds) { ResogunOverlay::ShowNotice(text, milliseconds); });
+    }
     // resogun: the window was created hidden. Until the game's first frame, a while later,
     // nothing else draws into it, so it gets the start-up picture as soon as it is shown (cloaked on
     // Windows, at its final size) and is revealed with the picture already in it. Drawn once more
@@ -773,6 +785,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         DumpRaw(instance, draw_scheduler, cmdbuf, frame->image, vk::ImageLayout::eGeneral,
                 frame->width, frame->height, "output", frame_dump_index);
         ++frame_dump_index;
+    }
+    if (ResogunFlashLog::On()) {
+        flash_pictures.Record(draw_scheduler, frame->image, frame->width, frame->height);
     }
 
     // Flush frame creation commands.

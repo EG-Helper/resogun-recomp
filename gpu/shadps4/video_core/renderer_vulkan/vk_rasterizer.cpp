@@ -8,6 +8,7 @@
 #include <set>
 #include <format>
 #include <xxhash.h>
+#include "resogun_flash_log.h"
 #include "resogun_settings.h"
 #include "resogun_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
@@ -134,6 +135,14 @@ bool IsKnownFormat(AmdGpu::DataFormat data_fmt, AmdGpu::NumberFormat num_fmt) {
 
 bool Rasterizer::FilterDraw() {
     const auto& regs = Regs();
+    if (ResogunFlashLog::On() && !FilterDrawPasses()) {
+        ResogunFlashLog::Get().Add({.kind = ResogunFlashLog::Kind::Special,
+                                    .ps = u32(regs.color_control.mode),
+                                    .vs = u32(regs.primitive_type),
+                                    .count = regs.num_indices,
+                                    .ps_values = u32(regs.color_buffers[0].Address() >> 8),
+                                    .vs_values = u32(regs.depth_buffer.DepthAddress() >> 8)});
+    }
     if (regs.color_control.mode == AmdGpu::ColorControl::OperationMode::EliminateFastClear) {
         // Clears the render target if FCE is launched before any draws
         EliminateFastClear();
@@ -1027,6 +1036,23 @@ void Rasterizer::DiagPassBoundary(bool force) {
     diag_addresses = force ? std::array<VAddr, 8>{} : addresses;
 }
 
+// resogun: for the flash log (resogun_flash_log.h).
+static constexpr const char* MetaClearReason = "carried out as an image copy or clear, or a metadata clear";
+
+// The recording runs some time behind: the line can land in the picture after the draw's own.
+static void LogLate(const GraphicsPipeline& pipeline, u32 num_indices, const char* reason) {
+    if (ResogunFlashLog::On()) {
+        const auto& stages = pipeline.GetStages();
+        const auto* vs = stages[u32(Shader::SwStage::Vertex)];
+        const auto* ps = stages[u32(Shader::SwStage::Fragment)];
+        ResogunFlashLog::Get().Add({.kind = ResogunFlashLog::Kind::Late,
+                                    .ps = ps ? u32(ps->pgm_hash) : 0,
+                                    .vs = vs ? u32(vs->pgm_hash) : 0,
+                                    .count = num_indices},
+                                   {}, reason);
+    }
+}
+
 void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw* used_prepared,
                             bool is_indexed, u32 index_offset, bool may_skip) {
     if (DrawPipe::OnStageB()) {
@@ -1064,6 +1090,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         NoteCameraDraw();
     }
     const auto state = BeginRendering(pipeline);
+    LogWork(ResogunFlashLog::Kind::Draw, pipeline, &state);
 
     if (!inputs_resolved) {
         ResolveVertexBuffers(pipeline, draw_prepared);
@@ -1105,6 +1132,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         if (deferred) {
             if (may_skip && !WaitDeferredPipeline(*deferred)) {
                 ResogunStats::handle_skips.fetch_add(1, std::memory_order_relaxed);
+                LogLate(*deferred, num_indices, "its pipeline was not built in time");
                 return;
             }
             deferred->WaitHandles();
@@ -1114,6 +1142,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         // The build failed: skipped, like a draw without a pipeline. Also when it failed between
         // the pipeline lookup and this draw's preparation (ready then, so not deferred).
         if (!bound) {
+            LogLate(*pipeline, num_indices, "its pipeline could not be built");
             return;
         }
         const auto draw = [&] {
@@ -1203,12 +1232,14 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
 
     PrepareRenderState(pipeline);
     if (!BindResources(pipeline)) {
+        CaptureDropped("resources not bound");
         return;
     }
     if (draw_camera.valid) {
         NoteCameraDraw();
     }
     const auto state = BeginRendering(pipeline);
+    LogWork(ResogunFlashLog::Kind::DrawIndirect, pipeline, &state);
 
     BindVertexBuffers(pipeline);
     if (is_indexed) {
@@ -1288,6 +1319,9 @@ void Rasterizer::DispatchDirect() {
     }
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        if (ResogunFlashLog::On()) {
+            ResogunFlashLog::Get().Add({.kind = ResogunFlashLog::Kind::DroppedDispatch}, {}, "no pipeline");
+        }
         return;
     }
     if (pipelined) {
@@ -1316,6 +1350,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         }
     };
     if (ExecuteShaderHLE(cs, Regs(), cs_program, *this)) {
+        LogWork(ResogunFlashLog::Kind::DroppedDispatch, pipeline, nullptr, "carried out by the renderer");
         return;
     }
 
@@ -1325,8 +1360,10 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
                                           cs.pgm_hash, cs_program.dim_x, cs_program.dim_y,
                                           cs_program.dim_z);
         }
+        LogWork(ResogunFlashLog::Kind::DroppedDispatch, pipeline, nullptr, MetaClearReason);
         return;
     }
+    LogWork(ResogunFlashLog::Kind::Dispatch, pipeline, nullptr);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
@@ -1381,6 +1418,9 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
     }
     const ComputePipeline* pipeline = pipeline_cache.GetComputePipeline();
     if (!pipeline) {
+        if (ResogunFlashLog::On()) {
+            ResogunFlashLog::Get().Add({.kind = ResogunFlashLog::Kind::DroppedDispatch}, {}, "no pipeline");
+        }
         return;
     }
     if (pipelined) {
@@ -1402,8 +1442,10 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
                 "indirect, emulated as an image copy or clear, or a metadata clear",
                 pipeline->GetStage(Shader::SwStage::Compute).pgm_hash, 0, 0, 0);
         }
+        LogWork(ResogunFlashLog::Kind::DroppedDispatch, pipeline, nullptr, MetaClearReason);
         return;
     }
+    LogWork(ResogunFlashLog::Kind::Dispatch, pipeline, nullptr);
 
     const auto [buffer, base] = buffer_cache.ObtainBuffer(address + offset, size, false);
     needs_barrier |= runtime.IsBufferAccessed(buffer, base, size);
@@ -1515,7 +1557,7 @@ void Rasterizer::CaptureVertices(const AmdGpu::Buffer& buffer) {
 }
 
 void Rasterizer::CaptureDropped(const char* reason) {
-    if (!FrameCapture::IsRecording()) {
+    if (!FrameCapture::IsRecording() && !ResogunFlashLog::On()) {
         return;
     }
     const auto& regs = Regs();
@@ -1524,6 +1566,125 @@ void Rasterizer::CaptureDropped(const char* reason) {
         return pgm && pgm->Address<u32*>() ? AmdGpu::GetParams(*pgm).hash : 0;
     };
     FrameCapture::Dropped(reason, hash(1), hash(0), regs.num_indices);
+    if (ResogunFlashLog::On()) {
+        ResogunFlashLog::Get().Add({.kind = ResogunFlashLog::Kind::Dropped,
+                                    .ps = u32(hash(0)),
+                                    .vs = u32(hash(1)),
+                                    .count = regs.num_indices,
+                                    .instances = regs.num_instances.NumInstances(),
+                                    .ps_values = u32(regs.color_buffers[0].Address() >> 8),
+                                    .vs_values = u32(regs.depth_buffer.DepthAddress() >> 8),
+                                    .depth_control = std::bit_cast<u32>(regs.depth_control),
+                                    .mask = regs.color_target_mask.raw,
+                                    .blend = std::bit_cast<u32>(regs.blend_control[0])},
+                                   {}, reason);
+    }
+}
+
+u32 Rasterizer::LogConstants(const Shader::Info& stage, bool keep) {
+    constexpr u32 Most = 512; // bytes of a buffer: the matrices and settings come first
+    struct Seen { u64 key, hash, picture; };
+    static thread_local std::array<Seen, 1024> seen{}; // draws share buffers: each is hashed once a picture
+    const u64 picture = ResogunFlashLog::Get().Current() + 1;
+    u64 all = 1;
+    u32 slot = 0;
+    for (const auto& desc : stage.buffers) {
+        ++slot;
+        if (desc.IsSpecial() || desc.is_written) {
+            continue;
+        }
+        const auto sharp = desc.GetSharp(stage);
+        const VAddr address = sharp.base_address;
+        const u32 size = u32(std::min<u64>(sharp.GetSize(), Most));
+        if (!address || !size) {
+            continue;
+        }
+        const u64 key = address ^ (u64(size) << 48);
+        Seen& entry = seen[(address >> 4) % seen.size()];
+        if (entry.key != key || entry.picture != picture || keep) {
+            const bool readable = memory->IsValidGpuMapping(address, 0) &&
+                                  memory->ClampRangeSize(address, size) == size &&
+                                  !buffer_cache.IsRegionGpuModified(address, size);
+            const void* data = reinterpret_cast<const void*>(address);
+            entry = {key, readable ? XXH3_64bits(data, size) : 7, picture};
+            if (keep && readable) {
+                ResogunFlashLog::Get().Values(u32(stage.pgm_hash), slot, data, size);
+            }
+        }
+        all = XXH3_64bits_withSeed(&entry.hash, sizeof(entry.hash), all);
+    }
+    return u32(all);
+}
+
+void Rasterizer::LogWork(ResogunFlashLog::Kind kind, const Pipeline* pipeline, const RenderState* state,
+                         const char* reason) {
+    using namespace ResogunFlashLog;
+    if (!On()) {
+        return;
+    }
+    Event event{.kind = kind};
+    boost::container::static_vector<u32, 128> images;
+    const auto add = [&](VideoCore::ImageId id, Role role) {
+        if (id && images.size() < images.capacity()) {
+            images.push_back(u32(texture_cache.GetImage(id).image_uid) | role << RoleShift);
+        }
+    };
+    if (!state) {
+        const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
+        const auto& program = CsRegs();
+        event.ps = u32(cs.pgm_hash);
+        event.count = program.dim_x;
+        event.instances = program.dim_y;
+        event.flags = needs_barrier ? Waited : 0;
+        event.ps_values = LogConstants(cs, false);
+        for (const auto id : bound_images) {
+            add(id, id && texture_cache.GetImage(id).usage.storage ? Storage : Read);
+        }
+        Get().Add(event, images, reason);
+        return;
+    }
+    const auto& regs = Regs();
+    const auto& key = static_cast<const GraphicsPipeline*>(pipeline)->GetGraphicsKey();
+    std::array<VideoCore::ImageId, AmdGpu::NUM_COLOR_BUFFERS + 1> targets{};
+    for (s32 cb = 0; cb < std::bit_width(key.mrt_mask); ++cb) {
+        add(targets[cb] = cb_descs[cb].first, Color);
+    }
+    add(targets.back() = db_desc.first, Depth);
+    bool layered = false;
+    for (const auto id : bound_images) {
+        if (!id || std::ranges::find(targets, id) != targets.end()) {
+            continue;
+        }
+        add(id, Read);
+        const auto& info = texture_cache.GetImage(id).info;
+        layered |= info.resources.layers > 1 && info.size.width >= 512;
+    }
+    const auto& stages = pipeline->GetStages();
+    const auto* vs = stages[u32(Shader::SwStage::Vertex)];
+    const auto* ps = stages[u32(Shader::SwStage::Fragment)];
+    event.count = regs.num_indices;
+    event.instances = regs.num_instances.NumInstances();
+    // The pass that lights the scene: one full-screen draw that reads the shadow maps, a layered image.
+    const bool lighting = layered && event.count <= 12 && event.instances <= 1;
+    if (vs) {
+        event.vs = u32(vs->pgm_hash);
+        event.vs_values = LogConstants(*vs, lighting);
+    }
+    if (ps) {
+        event.ps = u32(ps->pgm_hash);
+        event.ps_values = LogConstants(*ps, lighting);
+    }
+    event.width = u16(state->width);
+    event.height = u16(state->height);
+    event.flags = u8((state->depth_stencil_attachment.depth_clear ? DepthCleared : 0) |
+                     (state->color_attachments[0].is_clear ? ColorCleared : 0) | (needs_barrier ? Waited : 0) |
+                     (attachment_feedback_loop ? Feedback : 0) |
+                     (static_cast<const GraphicsPipeline*>(pipeline)->HandlesReady() ? 0 : NotBuilt));
+    event.depth_control = std::bit_cast<u32>(regs.depth_control);
+    event.mask = regs.color_target_mask.raw;
+    event.blend = std::bit_cast<u32>(regs.blend_control[0]);
+    event.mesh = u32(regs.index_base_address.Address<VAddr>() >> 2);
+    Get().Add(event, images);
 }
 
 const PreparedStage* Rasterizer::FindPreparedStage(const Shader::Info& stage) const {

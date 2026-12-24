@@ -2,6 +2,7 @@
 // The system UI the PS4 draws over a game (save list, text entry, trophy and screenshot notices) and
 // the shader-cache notes, drawn with Dear ImGui by the presenter after the game frame.
 #include "resogun_overlay.h"
+#include "resogun_flash_log.h"
 
 #include <algorithm>
 #include <array>
@@ -1403,6 +1404,13 @@ bool HandleEvent(const SDL_Event& event) {
         s.sharpening = !s.sharpening;
         ShowNotice(s.sharpening ? "Sharpening: On" : "Sharpening: Off", 1500);
         ResogunSettings::SaveDisplay();
+        return true;
+    }
+    // F8 with the flash log on (settings.ini flash_log): the last seconds of pictures into a file.
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F8 && !event.key.repeat && !text_entry_active &&
+        ResogunFlashLog::On()) {
+        ResogunFlashLog::Get().Press();
+        ShowNotice("Saving the flash log...", 2000);
         return true;
     }
     // F11 or Alt+Enter switches between a window and the last full-screen mode (borderless at

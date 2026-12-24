@@ -21,6 +21,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - Fixed a possible crash when the window mode is changed while the game runs
 - Moving the game to a monitor with another refresh rate while it runs no longer slows it down. From a 60 Hz monitor to a 240 Hz one it dropped to about 52 FPS until the next start
 - The Monitor chosen in the launcher is used: the game always opened on the primary display before
+- New option Flash log on the launcher's Graphics tab, off by default, for testing: when part of the picture flashes for a moment, press F8 right after it, and how the last 10 seconds were drawn goes into a `flash-....zip` in the log folder, to attach to a report. It has small copies of the pictures and numbers about the drawing, no game files. Uses 100 to 200 MB of memory while it is on
 - The `Press:` lines in the game's log now end with the time until the graphics driver counts the picture as shown, on drivers that can tell
 
 ## v0.1.14

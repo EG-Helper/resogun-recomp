@@ -73,7 +73,7 @@ enum Id : int {
     ID_TABS = 100, ID_PLAY, ID_OPEN_FOLDER, ID_OPEN_LOGS, ID_LOGGING, ID_STATUS,
     ID_BASE, ID_BASE_BROWSE, ID_UPDATE, ID_UPDATE_BROWSE, ID_DLC, ID_DLC_BROWSE, ID_SETUP, ID_SETUP_PROGRESS, ID_SETUP_STATUS,
     ID_WINDOW, ID_SIZE, ID_RENDER, ID_SIXTY, ID_SMAA, ID_SHARPEN, ID_VSYNC, ID_HDR, ID_INTRO, ID_MISSFLASH,
-    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK, ID_PADBACK, ID_PRACTICE,
+    ID_MONITOR, ID_PRO, ID_LOWGFX, ID_SHARPNESS, ID_ANISO, ID_LOD, ID_FRAMEGEN, ID_POPIN, ID_PREPARE, ID_REBUILD, ID_FLASHLOG, ID_LOWLAT, ID_RESPONSIVEBAR, ID_VOLUME, ID_SPEAKERS, ID_TITLE_BACK, ID_PADBACK, ID_PRACTICE,
     ID_DEADZONE, ID_OUTER, ID_TRIGGER, ID_RUMBLE, ID_SWAP, ID_OPEN_SETTINGS,
     ID_CHECK_UPDATES, ID_CHECK_NOW, ID_VERSION,
     ID_COLLECT, ID_TEX_COUNT, ID_SCALE, ID_BUILD, ID_TEX_PROGRESS, ID_TEX_STATUS, ID_USE_PACK,
@@ -741,6 +741,8 @@ const Help helps[] = {
         L"drawn wrong or the game closes at the start. Your saves and settings stay."},
     {ID_POPIN, L"Fewer pauses", L"When something needs a shader that was not prepared, the game plays on and draws it a moment later instead of "
         L"pausing, so objects may pop in. Applies at the next start."},
+    {ID_FLASHLOG, L"Flash log", L"For testing: when the picture flashes for a moment, press F8 right after it. How the last 10 seconds were drawn "
+        L"goes into a flash-....zip in the logs folder. Uses 100 to 200 MB of memory."},
     // Sound & controls
     {ID_VOLUME, L"Master volume", L"How loud the whole game is. 100% is its own level."},
     {ID_SPEAKERS, L"Speakers", L"The speakers the game mixes its sound for."},
@@ -2425,6 +2427,7 @@ void load_option_controls() {
     check(ID_HDR, setting_on("hdr", false));
     check(ID_FRAMEGEN, setting_on("frame_generation", false));
     check(ID_POPIN, setting_on("shader_pop_in", false));
+    check(ID_FLASHLOG, setting_on("flash_log", false));
     check(ID_PREPARE, setting_on("prepare_shaders", true));
     check(ID_LOGGING, setting_on("logging", true));
     check(ID_LOWLAT, setting_on("low_latency", false));
@@ -2483,6 +2486,7 @@ bool option_command(int id, int code) {
     case ID_HDR: toggle("hdr"); break;
     case ID_FRAMEGEN: toggle("frame_generation"); break;
     case ID_POPIN: toggle("shader_pop_in"); break;
+    case ID_FLASHLOG: toggle("flash_log"); break;
     case ID_PREPARE: toggle("prepare_shaders"); break;
     case ID_LOGGING: toggle("logging"); keep_logs = checked(ID_LOGGING); break;
     case ID_LOWLAT: toggle("low_latency"); break;
@@ -2631,6 +2635,9 @@ void create_controls() {
     // settings.ini shader_pop_in: draw late instead of pausing for shaders still building (vk_rasterizer.cpp).
     add(PageGraphics, L"BUTTON", L"Fewer pauses for shaders not prepared (objects may pop in late)", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 296, 640, 22, ID_POPIN);
+    // settings.ini flash_log: gpu/shim/resogun_flash_log.h.
+    add(PageGraphics, L"BUTTON", L"Flash log, for testing: F8 saves how the last 10 seconds were drawn", BS_AUTOCHECKBOX | WS_TABSTOP,
+        30, 322, 640, 22, ID_FLASHLOG);
     note_area(PageGraphics, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
                                  L"game. While playing, F10 (or holding Options for 2 seconds) opens the game's Display Settings, where most "
                                  L"of these change at once.");

@@ -64,6 +64,8 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         v.practice_mode = Truthy(value);
     } else if (key == "responsive_shot_bar") {
         v.responsive_shot_bar = Truthy(value);
+    } else if (key == "flash_log") {
+        v.flash_log = Truthy(value);
     } else if (key == "monitor") {
         v.monitor = ResogunGraphics::ParseMonitor(value);
     } else if (key == "output_resolution" || key == "window") { // window: its name before Resogun
@@ -319,6 +321,7 @@ void Load() {
         {"RESOGUN_SHADER_POP_IN", "shader_pop_in"},
         {"RESOGUN_PRACTICE_MODE", "practice_mode"},
         {"RESOGUN_RESPONSIVE_SHOT_BAR", "responsive_shot_bar"},
+        {"RESOGUN_FLASH_LOG", "flash_log"},
         {"RESOGUN_PREPARE_SHADERS", "prepare_shaders"},
         {"RESOGUN_FRAME_RATE_PRIORITY", "frame_rate_priority"},
         {"RESOGUN_COLLAB_ITEMS", "collab_items"}, {"RESOGUN_LANGUAGE", "language"},

@@ -7,6 +7,7 @@
 #include <condition_variable>
 
 #include "core/libraries/videoout/buffer.h"
+#include "video_core/renderer_vulkan/vk_flash_pictures.h"
 #include "video_core/renderer_vulkan/host_passes/pp_pass.h"
 #include "video_core/renderer_vulkan/host_passes/rcas_pass.h"
 #include "video_core/renderer_vulkan/host_passes/smaa_pass.h"
@@ -134,6 +135,7 @@ private:
     Runtime runtime;
     std::unique_ptr<Rasterizer> rasterizer;
     VideoCore::TextureCache& texture_cache;
+    FlashPictures flash_pictures{instance}; ///< resogun: the flash log's (ResogunSettings::flash_log)
     vk::UniqueCommandPool command_pool;
     std::vector<Frame> present_frames;
     std::queue<Frame*> free_queue;

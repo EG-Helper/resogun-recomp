@@ -80,8 +80,9 @@ Options
   render resolution, VSync, 60 FPS mode (needs PS4 Pro mode), Low latency
   for snappier controls, and Low graphics for weak PCs.
   Graphics: anti-aliasing, sharpening and its strength, anisotropic
-  filtering, high-res texture detail, HDR, NVIDIA frame generation and
-  preparing shaders before the first start.
+  filtering, high-res texture detail, HDR, NVIDIA frame generation,
+  preparing shaders before the first start, and Flash log for testing: F8
+  right after a flash saves how the last 10 seconds were drawn.
   Sound & controls: master volume, speakers, stick dead zone and outer
   zone, trigger press point, rumble, Cross/Circle swap, intro logos and
   the title screen's Back button. Keyboard keys are set in settings.ini.

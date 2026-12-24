@@ -88,6 +88,22 @@ code, `python tools/image_info.py flatten <module> out.bin` writes a module as a
 disassemble at the offset the log names, and `python tools/image_info.py got <offset>` names the
 import bound to a GOT slot.
 
+## Flash log
+
+`flash_log=1` (settings.ini, off by default; the launcher's Flash log) is for a fault that lasts one picture
+and cannot be repeated at will. The runtime keeps the last 600 pictures in memory: every draw and dispatch
+with its programs, the images it drew into and read, and a hash of its constants, every image made, loaded,
+copied, cleared or removed, every draw left out with the reason, and a 120x68 copy of the picture. F8
+writes them, and half a second more, to `flash-<date>-<time>.zip` in the log folder. It asks the GPU for
+nothing but the small copy, taken from the finished picture, since a wait near the scene's own images
+could hide the fault. The log also gets a line when one picture differs from the ones around it, at most
+every ten seconds; falling leaves can cause it too.
+
+`python tools/flash_log.py <zip>` lists what stands out, `<zip> <picture>` compares a picture with its
+neighbours, and `--light` lists what the pass that lights the scene read and what last wrote to it. The
+zip has the small pictures and numbers about the drawing, no file of the game. The code is
+`gpu/shim/resogun_flash_log.*`, its hooks are the uses of `ResogunFlashLog::On()`.
+
 ## Frame rate
 
 Resogun's game logic advances once per frame, by a step its frame clock fixes: the boot passes the
@@ -310,6 +326,6 @@ the file changes; `p2:cross`, `p2:lx=0` press for user 2), `RESOGUN_PAD_RECORD=<
 | `res/` | The exes' icon, Windows resource script and manifests (`libs.manifest`: the DLL folder) |
 | `packaging/` | `diagnose/`, the glitch kit the debug package ships |
 | `.github/` | CI (`workflows/build.yml`) and its scripts: `ci-deps.sh` (Linux build dependencies), `smoke-test.sh` (a release on fresh distros) |
-| `tools/` | `package.py` (the release), `name_imports.py` (names NIDs), `image_info.py` (modules and GOT slots), `make_app_icon.py`, `screenshot.ps1` |
+| `tools/` | `package.py` (the release), `name_imports.py` (names NIDs), `image_info.py` (modules and GOT slots), `make_app_icon.py`, `flash_log.py` (reads a flash log), `screenshot.ps1` |
 | `tests/` | Python tests (`cd tests; python -m unittest`) and C/C++ tests (`build.sh --test`: its own list and every `*-test` in `gpu/CMakeLists.txt`) |
 | `docs/` | This guide and [building.md](building.md) |

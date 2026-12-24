@@ -5,6 +5,7 @@
 
 #include "common/recursive_lock.h"
 #include "common/shared_first_mutex.h"
+#include "resogun_flash_log.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
 #include "video_core/renderer_vulkan/vk_bind_helper.h"
@@ -153,6 +154,12 @@ public:
     /// resogun: diagnostics. While a frame capture records, lists a draw that is not recorded
     /// with its vertex and pixel programs (FrameCapture::Dropped).
     void CaptureDropped(const char* reason);
+    /// resogun: a draw (`state`: its pass) or a dispatch in the flash log (resogun_flash_log.h), once its
+    /// images are bound. `reason`: why a dispatch was not recorded.
+    void LogWork(ResogunFlashLog::Kind kind, const Pipeline* pipeline, const RenderState* state,
+                 const char* reason = nullptr);
+    /// resogun: a hash of the constants `stage` is fed; `keep` also puts them into the flash log.
+    u32 LogConstants(const Shader::Info& stage, bool keep);
     /// resogun: diagnostics. While a frame capture records, summarizes the draw's first vertex
     /// stream (bounds of its first three floats, NaNs) for the draw's capture line.
     void CaptureVertices(const AmdGpu::Buffer& buffer);

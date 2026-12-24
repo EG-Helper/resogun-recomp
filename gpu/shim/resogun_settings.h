@@ -163,6 +163,9 @@ struct Values {
     /// the bar's pictures reach the display up to two refreshes sooner (src/runtime_game.c, golf_present).
     /// Off by default; read at start.
     std::atomic<bool> responsive_shot_bar{false};
+    /// Flash log (key flash_log, RESOGUN_FLASH_LOG): how the last ten seconds of pictures were drawn, in
+    /// memory, written with F8 (resogun_flash_log.h). Off by default; read at start.
+    std::atomic<bool> flash_log{false};
     /// SDL display index the window opens on, -1 the primary (key monitor, RESOGUN_MONITOR).
     std::atomic<int> monitor{-1};
     int startup_monitor = -1;

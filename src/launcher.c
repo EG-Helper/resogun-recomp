@@ -463,6 +463,7 @@ static const Setting settings[] = {
     {"--fault-window", "FAULT_WINDOW", 0},
     {"--file-trace-match", "FILE_TRACE_MATCH", 0},
     {"--file-trace", "FILE_TRACE", 0},
+    {"--flash-log", "FLASH_LOG", 0},
     {"--frame-dump-trigger", "FRAME_DUMP_TRIGGER", 1},
     {"--frame-generation", "FRAME_GENERATION", 0},
     {"--frame-rate-priority", "FRAME_RATE_PRIORITY", 0},

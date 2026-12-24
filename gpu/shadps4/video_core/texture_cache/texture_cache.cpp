@@ -7,6 +7,7 @@
 #include <xxhash.h>
 #include "video_core/amdgpu/liverpool.h"
 
+#include "resogun_flash_log.h"
 #include "resogun_toggles.h"
 #include "resogun_settings.h"
 #include "common/assert.h"
@@ -1633,6 +1634,21 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
     return image.FindView(desc.view_info, false);
 }
 
+/// resogun: the flash log (resogun_flash_log.h). `address`: of the record, for the "cleared" ones.
+static void LogImage(ResogunFlashLog::Kind kind, const Image& image, VAddr address = 0) {
+    if (ResogunFlashLog::On()) {
+        const auto& info = image.info;
+        ResogunFlashLog::Get().Image(kind, u32(image.image_uid),
+                                     {.address = info.guest_address,
+                                      .width = info.size.width,
+                                      .height = info.size.height,
+                                      .layers = info.resources.layers,
+                                      .levels = info.resources.levels,
+                                      .format = u32(info.pixel_format)},
+                                     u32(image.flags), u32(address >> 8));
+    }
+}
+
 void TextureCache::RefreshImage(Image& image) {
     if (False(image.flags & ImageFlagBits::Dirty) || image.info.guest_samples > 1) {
         return;
@@ -1702,6 +1718,7 @@ void TextureCache::RefreshImage(Image& image) {
         image.flags &= ~ImageFlagBits::Dirty;
         return;
     }
+    LogImage(ResogunFlashLog::Kind::ImageLoaded, image);
     scheduler.EndRendering();
 
     const auto [in_buffer, in_offset] =
@@ -1747,6 +1764,7 @@ void TextureCache::RegisterImage(ImageId image_id) {
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
+    LogImage(ResogunFlashLog::Kind::ImageMade, image);
     ++registry_generation;
     total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
     image.lru_id = lru_cache.Insert(image_id, gc_tick);
@@ -1782,6 +1800,7 @@ void TextureCache::UnregisterImage(ImageId image_id) {
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already unregistered image");
     image.flags &= ~ImageFlagBits::Registered;
+    LogImage(ResogunFlashLog::Kind::ImageRemoved, image);
     ++registry_generation;
     lru_cache.Free(image.lru_id);
     total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
@@ -2126,6 +2145,9 @@ void TextureCache::TouchImage(const Image& image) {
 void TextureCache::OwnMeta(const Image& image, VAddr address, MetaDataInfo info) {
     const auto [it, is_new] = surface_metas.emplace(address, info);
     it.value().owner = image.image_uid;
+    if (is_new) {
+        LogImage(ResogunFlashLog::Kind::ClearMade, image, address);
+    }
 }
 
 void TextureCache::DropMeta(const Image& image, VAddr address) {
@@ -2135,6 +2157,7 @@ void TextureCache::DropMeta(const Image& image, VAddr address) {
     // parts, seen in the lobby.
     const auto it = surface_metas.find(address);
     if (it != surface_metas.end() && it->second.owner == image.image_uid) {
+        LogImage(ResogunFlashLog::Kind::ClearDropped, image, address);
         surface_metas.erase(it);
     }
 }
