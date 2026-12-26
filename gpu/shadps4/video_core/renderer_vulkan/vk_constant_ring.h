@@ -66,10 +66,15 @@ public:
     /// Stage B, after recording a packet whose allocations end at `end`. Stamps of one
     /// submission tick are merged: only the last end per tick is published.
     void Stamp(u64 end) {
+        const u64 tick = scheduler.CurrentTick();
         if (end == pending_end) {
+            // Nothing new since: still publish it once its tick is over. With the ring full nothing
+            // new comes, and without this the last region would never retire: full for good.
+            if (tick != pending_tick && pending_end != last_published) {
+                Publish(pending_end, pending_tick);
+            }
             return;
         }
-        const u64 tick = scheduler.CurrentTick();
         if (tick != pending_tick && pending_end != last_published) {
             Publish(pending_end, pending_tick);
         }
