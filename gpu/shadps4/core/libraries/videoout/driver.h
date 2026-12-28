@@ -141,6 +141,7 @@ private:
     void SteerThread(std::stop_token token);
     std::atomic<int> steer_refreshes{0}; ///< refreshes of the display a vblank to steer by, 0 for none
     std::atomic<s64> refresh_at{0}; ///< steady-clock ns of a refresh of the display, or 0
+    std::atomic<bool> refreshes_steady{false}; ///< that display keeps its own rate: the vblank waits for it
     /// resogun: runs presenter work (acquire, blit, vkQueuePresent) off the vblank thread, in
     /// order. Acquire and present block while the GPU is the bottleneck (much longer on NVIDIA);
     /// on the vblank thread that delayed the guest's vblank events and its frame timing jumped.

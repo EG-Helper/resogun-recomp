@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Keeping step with the display (gpu/shim/resogun_display_sync.h): steering the timer on a display with a
-// steady rate, and leaving it alone on one without.
+// Keeping step with the display (gpu/shim/resogun_display_sync.h): waiting for one with a steady rate,
+// steering the timer until that is known, and leaving it alone on one without.
 #include <cassert>
 #include <cstdio>
 
@@ -86,6 +86,80 @@ void TestMove() {
     }
 }
 
+void TestSteady() {
+    Steady steady;
+    for (int i = 0; i < 7; ++i) assert(!steady.Look(true));
+    assert(steady.Look(true));
+    // One look that a busy PC spoiled changes nothing, two in a row do.
+    assert(steady.Look(false) && steady.Look(true) && steady.Look(false) && !steady.Look(false));
+    for (int i = 0; i < 7; ++i) assert(!steady.Look(true));
+    assert(steady.Look(true));
+}
+
+// Vblanks waited for on a display with `refreshes` of them each, a wait waking up to `late` after a refresh,
+// and `work` between them: how far after a refresh they come, and how long the longest is.
+void Wait(int refreshes, ns late, ns work) {
+    const ns period = 16666668ns, refresh = period / refreshes; // a whole number of ns for 2, 3 and 4
+    Clock::time_point now{1h};
+    unsigned random = 1;
+    const auto clock = [&] { return now; };
+    const auto wait = [&] {
+        random = random * 1103515245u + 12345u;
+        now += refresh - (now - Clock::time_point{1h}) % refresh + late * int((random >> 16) % 1000) / 1000;
+        return true;
+    };
+    // The first one from the timer, a quarter of a refresh after one.
+    Clock::time_point last = now += refresh / 4;
+    const auto first = last;
+    ns most = 0ns, longest = 0ns, shortest = 1h;
+    for (int i = 0; i < 36000; ++i) {
+        now += work;
+        assert(WaitTick(last, period, refreshes, wait, clock));
+        most = std::max(most, ns{(now - Clock::time_point{1h}) % refresh});
+        longest = std::max(longest, ns{now - last});
+        if (i) shortest = std::min(shortest, ns{now - last});
+        last = now;
+    }
+    assert(most <= late && longest <= period + late && shortest >= period - late);
+    const ns off = (last - first) - 36000 * period;
+    assert(off <= late && off >= -refresh / 4);
+}
+
+void TestWait() {
+    for (const int refreshes : {1, 2, 3, 4}) {
+        for (const ns late : {1ns, 100000ns, 500000ns}) {
+            for (const ns work : {0ns, 1000000ns, 11000000ns}) Wait(refreshes, late, work);
+        }
+    }
+    // Nothing to wait for: the call fails, or returns at once.
+    const Clock::time_point t{1h};
+    assert(!WaitTick(t, 16667us, 2, [] { return false; }, [&] { return t + 20ms; }));
+    assert(!WaitTick(t, 16667us, 2, [] { return true; }, [&] { return t + 1us; }));
+}
+
+void TestSlowed() {
+    const ns period = 16666667ns;
+    const auto run = [&](ns step, int ticks) {
+        Slowed slowed;
+        Clock::time_point at{1h};
+        for (int i = 0; i < ticks; ++i, at += step) {
+            if (slowed.Tick(at, period)) return i;
+        }
+        return -1;
+    };
+    // The display's own rate (59.94 too), for ten minutes; then one that follows our pictures.
+    assert(run(period, 36000) < 0 && run(16683333ns, 36000) < 0);
+    assert(run(17200us, 36000) == 480 && run(21ms, 36000) == 480);
+    // A pause now and then is not it, nor is one long one.
+    Slowed slowed;
+    Clock::time_point at{1h};
+    for (int i = 0; i < 36000; ++i, at += period) {
+        if (i % 60 == 0) at += period / 2;
+        if (i == 5000) at += 3s;
+        assert(!slowed.Tick(at, period));
+    }
+}
+
 void TestMultiple() {
     // The rates displays really give, for the game's 60 a second.
     assert(Multiple(59.94, 60) == 1 && Multiple(59.997, 60) == 1 && Multiple(60, 60) == 1);
@@ -116,6 +190,9 @@ int main() {
     TestScreen();
     TestRefresh();
     TestMove();
+    TestSteady();
+    TestWait();
+    TestSlowed();
     std::puts("display sync ok");
     return 0;
 }

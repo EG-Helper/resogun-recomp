@@ -41,10 +41,10 @@ private:
     double rate = 0;
 };
 
-/// The vblank on a display N times as fast (240 Hz at 60) runs on the timer, whose rate is never quite
-/// the display's: the pictures drifted ~0.08 ms a second through its 4.2 ms refreshes, and once a minute
+/// The vblank on a display N times as fast (240 Hz at 60) that does not keep its own rate, or is not yet
+/// known to (Steady), runs on the timer, whose rate is never quite the display's: the pictures drifted ~0.08 ms a second through its 4.2 ms refreshes, and once a minute
 /// one stayed a refresh more or less. So the timer is steered to keep its ticks at the same place in a
-/// refresh. It is not replaced by waiting for the refreshes: with variable refresh (G-Sync, FreeSync)
+/// refresh. It is not replaced by waiting for the refreshes there: with variable refresh (G-Sync, FreeSync)
 /// they follow our pictures, and waiting for each other slowed the game (120 Hz G-Sync: 97 FPS;
 /// 240 Hz: ticks 21 ms apart). There, and while the screen changes modes, nothing is steered, and
 /// nothing needs to be: a picture is shown when it comes.
@@ -79,6 +79,63 @@ public:
 
 private:
     ns refresh;
+};
+
+/// Whether a display N times as fast keeps its own rate, from a look at it four times a second. One that
+/// does is waited for (WaitTick): the timer has to stay clear of the refresh, a quarter of one after it, and
+/// at 120 Hz that left a picture 6.1 ms to come with the next one instead of 8.2. On one player's PC
+/// up to a fifth of them came a refresh late.
+class Steady {
+public:
+    /// After a look that found the display's own rate or not: two seconds of them for yes, two in a row for no.
+    bool Look(bool own_rate) {
+        yes = own_rate ? yes + 1 : 0;
+        no = own_rate ? 0 : no + 1;
+        if (yes >= 8) steady = true;
+        if (no >= 2) steady = false;
+        return steady;
+    }
+
+private:
+    int yes = 0, no = 0;
+    bool steady = false;
+};
+
+/// Waits for the refresh that ends the vblank begun at `last`, on a display with `refreshes` of them a
+/// vblank; `wait` waits for the next one. False when there was none to wait for: the timer keeps the rate.
+template <typename Wait, typename Now>
+bool WaitTick(Clock::time_point last, ns period, int refreshes, Wait&& wait, Now&& now) {
+    bool tick = wait();
+    for (int i = 1; tick && i < refreshes && now() - last < period - period / (2 * refreshes); ++i) {
+        tick = wait();
+    }
+    return tick && now() - last >= period / 2;
+}
+
+/// Whether waiting for the refreshes slows the game, which it does when they follow our pictures and still
+/// look like the display's own rate (each picture shown twice): 2 % over twice 240 vblanks in a row.
+class Slowed {
+public:
+    bool Tick(Clock::time_point at, ns period) {
+        if (count++ == 0) {
+            first = at;
+            return false;
+        }
+        if (count <= Ticks) return false;
+        slow = at - first > period * Ticks * 51 / 50 ? slow + 1 : 0;
+        count = 1;
+        first = at;
+        return slow >= 2;
+    }
+    /// The vblank was not one of the display's refreshes: counted anew.
+    void Reset() {
+        count = slow = 0;
+    }
+
+private:
+    static constexpr int Ticks = 240;
+    int count = 0, slow = 0;
+    Clock::time_point first{};
 };
 
 } // namespace ResogunDisplaySync
