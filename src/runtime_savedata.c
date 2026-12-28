@@ -398,11 +398,20 @@ static int copy_tree_delta(const char *from, const char *to, const char *old) {
     closedir(d);
     return r;
 }
+/* Renames a backup's folder. Windows refuses while another program (a virus scanner, the search index) has a
+ * file in it open, mostly for a moment only: tried again for up to two seconds. */
+static int rename_dir(const char *from, const char *to) {
+    int r=rename(from,to);
+#ifdef _WIN32
+    for (int tries=0; r && errno==EACCES && tries<40; ++tries) { Sleep(50); r=rename(from,to); }
+#endif
+    return r;
+}
 /* A crash between the swap's renames leaves only <dir>.sce_backup.old: put it back. */
 static void backup_recover(const char *host) {
     char cur[900], old[900]; struct stat st;
     snprintf(cur,sizeof(cur),"%s.sce_backup",host); snprintf(old,sizeof(old),"%s.sce_backup.old",host);
-    if (stat(cur,&st) && !stat(old,&st)) rename(old,cur);
+    if (stat(cur,&st) && !stat(old,&st)) rename_dir(old,cur);
 }
 /* host is <base>/<dir>; the backup is <base>/<dir>.sce_backup/{data,sce_sys}. Runs unlocked. */
 static int32_t backup_run(const BackupJob *j) {
@@ -417,8 +426,8 @@ static int32_t backup_run(const BackupJob *j) {
     if (copy_tree_delta(j->meta,a,c)) { remove_tree(tmp); return ERR_INTERNAL; }
     remove_tree(old);
     struct stat st;
-    if (!stat(cur,&st) && rename(cur,old)) { remove_tree(tmp); return ERR_INTERNAL; }
-    if (rename(tmp,cur)) { rename(old,cur); remove_tree(tmp); return ERR_INTERNAL; }
+    if (!stat(cur,&st) && rename_dir(cur,old)) { remove_tree(tmp); return ERR_INTERNAL; }
+    if (rename_dir(tmp,cur)) { rename_dir(old,cur); remove_tree(tmp); return ERR_INTERNAL; }
     remove_tree(old);
     return 0;
 }

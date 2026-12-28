@@ -114,6 +114,20 @@ int main(void) {
         snprintf(bfile,sizeof(bfile),"%s.sce_backup.tmp",host); assert(stat(bfile,&st));
         snprintf(bfile,sizeof(bfile),"%s.sce_backup.old",host); assert(stat(bfile,&st));
     }
+#ifdef _WIN32
+    /* Another program (a virus scanner) has a file of the old backup open for a moment: Windows does not
+     * rename the folder until that file is closed. */
+    snprintf(bfile,sizeof(bfile),"%s.sce_backup/data/data.bin",host);
+    HANDLE held=CreateFileA(bfile,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
+    assert(held!=INVALID_HANDLE_VALUE);
+    assert(save_mount2(&m2,&result)==0);
+    snprintf(path,sizeof(path),"%s/data.bin",host); touch(path,T(20));
+    assert(save_umount_backup(&result.point)==0);
+    Sleep(300);
+    CloseHandle(held);
+    pthread_mutex_lock(&lock); backup_wait_locked(NULL); pthread_mutex_unlock(&lock);
+    assert(same_file(path,bfile));
+#endif
     assert(event_count>=2 && events[event_count-1].type==1 && events[event_count-1].error==0);
 
     remove_tree(user_dir);
