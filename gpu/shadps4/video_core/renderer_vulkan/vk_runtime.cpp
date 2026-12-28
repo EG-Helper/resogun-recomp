@@ -466,7 +466,9 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
                          vk::ImageLayout::eTransferDstOptimal, regions);
     });
 
-    dst->flags |= (src->flags & VideoCore::ImageFlagBits::GpuModified);
+    if (True(src->flags & VideoCore::ImageFlagBits::GpuModified)) {
+        dst->MarkGpuModified();
+    }
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
@@ -529,7 +531,9 @@ void Runtime::CopyImageWithBuffer(VideoCore::Image* src, VideoCore::Image* dst,
                                  upload_copy);
     });
 
-    dst->flags |= (src->flags & VideoCore::ImageFlagBits::GpuModified);
+    if (True(src->flags & VideoCore::ImageFlagBits::GpuModified)) {
+        dst->MarkGpuModified();
+    }
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
@@ -584,7 +588,9 @@ void Runtime::CopyMip(VideoCore::Image* src, VideoCore::Image* dst, u32 mip, u32
                          vk::ImageLayout::eTransferDstOptimal, image_copy);
     });
 
-    dst->flags |= (src->flags & VideoCore::ImageFlagBits::GpuModified);
+    if (True(src->flags & VideoCore::ImageFlagBits::GpuModified)) {
+        dst->MarkGpuModified();
+    }
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
@@ -664,7 +670,7 @@ void Runtime::CopyDepthStencil(VideoCore::Image* src, VideoCore::Image* dst,
                          vk::ImageLayout::eTransferDstOptimal, region);
     });
 
-    dst->flags |= VideoCore::ImageFlagBits::GpuModified;
+    dst->MarkGpuModified();
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
@@ -736,7 +742,7 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
         });
     }
 
-    dst->flags |= VideoCore::ImageFlagBits::GpuModified;
+    dst->MarkGpuModified();
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
@@ -764,7 +770,7 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
         cmdbuf.clearColorImage(image, vk::ImageLayout::eTransferDstOptimal, color, vk_range);
     });
 
-    dst->flags |= VideoCore::ImageFlagBits::GpuModified;
+    dst->MarkGpuModified();
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 

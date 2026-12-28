@@ -118,6 +118,12 @@ struct Image {
         return True(flags & ImageFlagBits::GpuModified) && False(flags & (ImageFlagBits::Dirty));
     }
 
+    /// resogun: the GPU writes the image, and the guest's memory does not have that yet.
+    void MarkGpuModified() {
+        flags |= ImageFlagBits::GpuModified;
+        in_guest_memory = false;
+    }
+
     void AssociateDepth(ImageId depth_image_id, u64 depth_image_uid) {
         depth_id = depth_image_id;
         depth_uid = depth_image_uid;
@@ -155,6 +161,11 @@ public:
     } usage{};
     VAddr track_addr = 0;
     VAddr track_addr_end = 0;
+    /// resogun: bit 0 the first page, bit 1 the last: opened for a CPU write beside the image at
+    /// some time, so the CPU can have written the image's bytes there unseen (written_range.h).
+    u32 opened_edges = 0;
+    /// resogun: a copy of the last GPU write went to the guest's memory, or is on its way there.
+    bool in_guest_memory = false;
     VAddr guest_begin = 0; ///< info.guest_address
     VAddr guest_end = 0;   ///< info.guest_address + info.guest_size
     BackingImage* backing{};

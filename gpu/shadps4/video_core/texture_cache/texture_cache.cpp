@@ -503,6 +503,7 @@ std::optional<TextureCache::PendingDownload> TextureCache::RecordImageDownload(I
         .imageExtent = {image.info.size.width, image.info.size.height, image.info.size.depth},
     };
     runtime.DownloadImage(&image, download.buffer, std::span{&image_download, 1});
+    image.in_guest_memory = true;
     return PendingDownload{image.info.guest_address, download_size, download};
 }
 
@@ -516,6 +517,15 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     const u32 download_size = image.info.pitch * image.info.size.height * image.info.size.depth *
                               image.info.resources.layers * (image.info.num_bits / 8);
     ASSERT(download_size <= image.info.guest_size);
+    const VAddr image_begin = image.info.guest_address;
+    // resogun: not a page the CPU could have written unseen (written_range.h).
+    WrittenRange written =
+        ProtectedAllAlong(image_begin, image_begin + image.info.guest_size, image.track_addr,
+                          image.track_addr_end, image.opened_edges);
+    written.end = std::min<u64>(written.end, image_begin + download_size);
+    if (written.Empty()) {
+        return;
+    }
     const auto download =
         runtime.GetStagingPool().Request(download_size, MemoryType::HostCached, 16, !sync);
     KeepRowPadding(image.info, download, download_size);
@@ -538,14 +548,16 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     if (sync) {
         scheduler.Finish();
         download.Invalidate();
-        Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(image.info.guest_address),
-                                                  download.mapped, download_size);
+        Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(written.begin),
+                                                  download.mapped + (written.begin - image_begin),
+                                                  written.end - written.begin);
     } else {
         scheduler.DeferPriorityOperation(
-            [this, device_addr = image.info.guest_address, download, download_size] {
+            [this, image_begin, written, download] {
                 download.Invalidate();
-                Core::Memory::Instance()->TryWriteBacking(std::bit_cast<u8*>(device_addr),
-                                                          download.mapped, download_size);
+                Core::Memory::Instance()->TryWriteBacking(
+                    std::bit_cast<u8*>(written.begin),
+                    download.mapped + (written.begin - image_begin), written.end - written.begin);
                 runtime.GetStagingPool().FreeDeferred(download);
             });
     }
@@ -678,7 +690,7 @@ void TextureCache::SynchronizeRamp(ImageId image_id) {
         // applied any CPU upload, so it cannot overwrite them).
         runtime.CopyImage(&sibling, &image);
         image.alias_generation = sibling.alias_generation;
-        image.flags |= ImageFlagBits::GpuModified;
+        image.MarkGpuModified();
         return;
     }
 }
@@ -708,7 +720,7 @@ bool TextureCache::CommitAliasWriter(AliasState& state) {
 void TextureCache::CopyAlias(ImageId src_id, ImageId dst_id, const Extent3D& extent) {
     Image& dst = slot_images[dst_id];
     runtime.CopyAliasImage(&slot_images[src_id], &dst, {extent.width, extent.height, extent.depth});
-    dst.flags |= ImageFlagBits::GpuModified;
+    dst.MarkGpuModified();
     dst.flags &= ~ImageFlagBits::Dirty;
 }
 
@@ -1533,7 +1545,7 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
                                      bool refresh) {
     Image& image = slot_images[image_id];
     if (desc.type == BindingType::Storage) {
-        image.flags |= ImageFlagBits::GpuModified;
+        image.MarkGpuModified();
         // resogun: linear images a shader writes are read back without
         // RESOGUN_READBACK_LINEAR too: Texture2D.ReadPixels copies a render texture into the
         // texture's linear memory with a compute shader, then Apply uploads that memory (the Live
@@ -1569,7 +1581,7 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
 
 ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
-    image.flags |= ImageFlagBits::GpuModified;
+    image.MarkGpuModified();
     if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8)) {
         std::unique_lock lk{download_images_mutex};
         download_images.emplace(image_id);
@@ -1594,7 +1606,7 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
 
 ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
-    image.flags |= ImageFlagBits::GpuModified;
+    image.MarkGpuModified();
     image.usage.depth_target = 1u;
     UpdateImage(image_id);
 
@@ -1899,6 +1911,7 @@ void TextureCache::UntrackImageHead(ImageId image_id) {
     }
     const auto addr = tracker.GetNextPageAddr(image_begin);
     const auto size = addr - image_begin;
+    image.opened_edges |= 1;
     image.track_addr = addr;
     if (image.track_addr == image.track_addr_end) {
         // This image spans only 2 pages and both are modified,
@@ -1918,6 +1931,7 @@ void TextureCache::UntrackImageTail(ImageId image_id) {
     ASSERT(image.track_addr_end != 0);
     const auto addr = tracker.GetPageAddr(image_end);
     const auto size = image_end - addr;
+    image.opened_edges |= 2;
     image.track_addr_end = addr;
     if (image.track_addr == image.track_addr_end) {
         // This image spans only 2 pages and both are modified,
@@ -2022,7 +2036,12 @@ void TextureCache::GarbageCollectImages() {
         --num_deletions;
         ResolveReadbacks(image.info.guest_address, image.info.guest_size, true,
                          ReadbackSource::CacheCleanup);
-        if (download) {
+        if (download && image.in_guest_memory) {
+            // resogun: ProcessDownloadImages has copied the last GPU write already, and
+            // ResolveReadbacks above has waited for that copy. It keeps what the CPU has written
+            // there since; and the GPU need not be waited for once more for each image.
+            ++gc_copied_before;
+        } else if (download) {
             // resogun: synchronously, while the image still protects its pages. A deferred
             // write-back landed after FreeImage had unprotected them, over whatever the game
             // had meanwhile stored there (e.g. its heap after unloading an area).
@@ -2059,13 +2078,15 @@ void TextureCache::GarbageCollectImages() {
         const auto now = std::chrono::steady_clock::now();
         if (now - gc_report_time >= std::chrono::seconds(5)) {
             std::printf("Texture cache: memory pressure, %llu of %llu MiB (critical %llu): "
-                        "%llu images evicted, %llu written back since the last report\n",
+                        "%llu images evicted, %llu written back (%llu had been before) since the "
+                        "last report\n",
                         (unsigned long long)(total_used_memory >> 20),
                         (unsigned long long)(pressure_gc_memory >> 20),
                         (unsigned long long)(critical_gc_memory >> 20),
-                        (unsigned long long)gc_evictions, (unsigned long long)gc_downloads);
+                        (unsigned long long)gc_evictions, (unsigned long long)gc_downloads,
+                        (unsigned long long)gc_copied_before);
             gc_report_time = now;
-            gc_evictions = gc_downloads = 0;
+            gc_evictions = gc_downloads = gc_copied_before = 0;
         }
     }
 }
