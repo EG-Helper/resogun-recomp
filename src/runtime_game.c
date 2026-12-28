@@ -602,14 +602,14 @@ static uint64_t golf_pack_size(int height) {
     return h|w<<16|scale<<32;
 }
 
-/* The Display Settings panel (gpu/shim/resogun_overlay.cpp): a new render height while the game
+/* The PC Settings panel (gpu/shim/resogun_overlay.cpp): a new render height while the game
  * runs. The stub sees it at the game object's next update and the game rebuilds its scene
  * targets, as it does when its own display option changes. Heights the direct memory pool set up
  * at start cannot hold wait for a restart: 0 is returned and nothing changes. */
 int runtime_game_golf_set_render_height(int height) {
     if (!golf_size || height>golf_size_limit) return 0;
     __atomic_store_n(&golf_size[0],golf_pack_size(height),__ATOMIC_RELEASE);
-    printf("Render size: %d lines from the next frame (Display Settings)\n",height);
+    printf("Render size: %d lines from the next frame (PC Settings)\n",height);
     return 1;
 }
 

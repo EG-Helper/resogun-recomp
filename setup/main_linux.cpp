@@ -390,7 +390,7 @@ int run_asking(Asker& ask) {
 // --- update -------------------------------------------------------------------------------------
 // resogun starts `resogun-setup --update` when game/ was not prepared for this release or from the
 // dump's eboot.bin as it is now. The install runs on a thread; the window shows its step and a bar in
-// the colours of the game's Display Settings panel (setup/main.cpp).
+// the colours of the game's PC Settings panel (setup/main.cpp).
 
 struct UpdateState {
     std::mutex lock;

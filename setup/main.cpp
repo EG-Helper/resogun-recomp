@@ -161,7 +161,7 @@ int run_cli(const std::vector<std::wstring>& args) {
 }
 
 // --- window -------------------------------------------------------------------------------------
-// Drawn in the colours of the game's Display Settings panel (F10; gpu/shim/resogun_overlay.cpp
+// Drawn in the colours of the game's PC Settings panel (F10; gpu/shim/resogun_overlay.cpp
 // PageInk, as they show on screen): a framed dark-teal panel on deep blue, teal rows, and the
 // highlighted cyan for the action that is ready. Install stays disabled until the game folder holds a
 // Everybody's Golf dump, the DLC folder (optional) exists when one is named, and a save folder is named.
@@ -303,7 +303,7 @@ void paint(HDC dc) {
     RECT client;
     GetClientRect(ui.wnd, &client);
     fill(dc, client, color::Back);
-    // The panel and its title tab, as the Display Settings page draws them.
+    // The panel and its title tab, as the PC Settings page draws them.
     RECT panel = rect(20, kPanelTop, kWidth - 40, kPanelBottom - kPanelTop);
     fill(dc, panel, color::Panel);
     frame(dc, panel, color::Frame, px(2));

@@ -734,7 +734,7 @@ fs::path install(const Options& opt, const Log& log) {
         }
         log(L"copied   saves from " + text(*opt.copy_saves_from));
     }
-    // The game reads the save folder's settings.ini once it has one (the in-game Display Settings
+    // The game reads the save folder's settings.ini once it has one (the in-game PC Settings
     // write it), else this folder's: set both.
     if (opt.skip_intro) {
         const std::wstring value = *opt.skip_intro ? L"1" : L"0";

@@ -135,7 +135,7 @@ ImTextureData* splash_texture = nullptr;
 std::atomic<int> splash_state{SplashNone}, splash_lit_frames{0};
 std::atomic<s64> splash_since{0}, splash_fade_from{0};
 std::chrono::steady_clock::time_point last_present{};
-// The Display Settings panel (F10, or Select or Start held for 2 s: src/runtime_pad.c). The row and
+// The PC Settings panel (F10, or Select or Start held for 2 s: src/runtime_pad.c). The row and
 // dirty flag are guarded by imgui_mutex; the values live in ResogunSettings.
 std::atomic<bool> display_open{false};
 
@@ -650,7 +650,7 @@ void Pointer(ImDrawList* dl, ImVec2 at, float size, int dir, ImU32 color) {
     dl->AddTriangleFilled(ImVec2(at.x - w, at.y - h), ImVec2(at.x + w, at.y), ImVec2(at.x - w, at.y + h), color);
 }
 
-// The top band: the title on a light tab at the left, "Everybody's Golf" in green and the
+// The top band: the title on a light tab at the left, "PC port" in green and the
 // button hints on the right. Returns the band's bottom edge.
 float GolfHeader(ImDrawList* dl, ImFont* font, ImVec2 o, ImVec2 size, float px, const char* title,
                  const char* const (&hints)[3]) {
@@ -668,7 +668,7 @@ float GolfHeader(ImDrawList* dl, ImFont* font, ImVec2 o, ImVec2 size, float px, 
 
     const float right = o.x + size.x - 40.0f * px;
     const float brand_size = 28.0f * px;
-    const char* brand = "Everybody's Golf";
+    const char* brand = "PC port"; // the game has Display and Sound options of its own
     const float brand_w = font->CalcTextSizeA(brand_size, FLT_MAX, 0.0f, brand).x;
     OutlinedText(dl, font, brand_size, ImVec2(right - brand_w, o.y + 8.0f * px), brand, GolfInk::Green(),
                  std::max(1.0f, 2.0f * px));
@@ -729,7 +729,7 @@ void CheckBox(ImDrawList* dl, ImVec2 centre, float size, bool on, ImU32 color, f
     dl->AddPolyline(points, 3, color, ImDrawFlags_None, thickness * 1.6f);
 }
 
-// A page in the game's menu look over the dimmed game. Display Settings and Cheats.
+// A page in the game's menu look over the dimmed game. PC Settings and Cheats.
 void PageBox(const char* id, const char* title, const std::vector<PageRow>& rows, int focused,
              const std::string& help, const char* const (&hints)[3]) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -789,7 +789,7 @@ void PageBox(const char* id, const char* title, const std::vector<PageRow>& rows
     ImGui::PopStyleVar();
 }
 
-// The Display Settings panel: one bar per setting, arrows around the focused one's value.
+// The PC Settings panel: one bar per setting, arrows around the focused one's value.
 void DisplaySettingsBox() {
     std::vector<PageRow> rows;
     std::string help;
@@ -800,7 +800,7 @@ void DisplaySettingsBox() {
     }
     static const char* const hints[3] = {"Up/Down  Choose", "Left/Right, Cross (A)  Change",
                                          "Circle (B), Select, Esc  Back"};
-    PageBox("##display_settings", "Display Settings", rows, display_row, help, hints);
+    PageBox("##display_settings", "PC Settings", rows, display_row, help, hints);
 }
 
 // The Cheats page: one tick box per cheat (ResogunSettings::Cheat order).
@@ -1654,7 +1654,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
 
 } // namespace ResogunOverlay
 
-// A message from the runtime to the player (src/runtime_pad.c: where the Display Settings are).
+// A message from the runtime to the player (src/runtime_pad.c: where the PC Settings are).
 extern "C" void resogun_gpu_notice(const char* text, int milliseconds) {
     if (text && text[0]) {
         ResogunOverlay::ShowNotice(text, milliseconds);

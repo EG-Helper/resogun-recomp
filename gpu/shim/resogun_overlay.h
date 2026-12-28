@@ -62,7 +62,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent);
 /// A dialog is shown: the game's input is held neutral.
 bool CapturesInput();
 
-/// Any thread: the Display Settings panel (also F10). It saves settings.ini when it closes.
+/// Any thread: the PC Settings panel (also F10). It saves settings.ini when it closes.
 void OpenDisplaySettings();
 bool DisplaySettingsOpen();
 

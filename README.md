@@ -23,7 +23,7 @@ This requires you to provide a decrypted dump of your own copy of the game: test
   16:10 and 4:3 more above and below, nothing stretched. The menus stay 16:9.
 - **DLC support** from your own DLC dumps.
 - **Built in skip intro:** (optionally) boots straight to the main menu, the start-up logos and the "Press X" screen are skipped.
-- **Display settings in the game:** press **F10**, or hold **Select** (View, Back, Share) or **Start**
+- **PC Settings in the game:** press **F10**, or hold **Select** (View, Back, Share) or **Start**
   (Menu, Options) for two seconds, for window mode, resolution, VSync, frame rate and more.
 - **Cheats:** press **L3+R3** (both sticks; **X+M** on the keyboard) for invulnerability, infinite
   lives, infinite bombs, boost and overdrive that recharge immediately, maximum weapon level and no
@@ -86,7 +86,7 @@ Resogun's add-ons (the extra ships and skins) carry no data of their own: the ga
 
 ## Settings
 
-`settings.ini` in your save folder holds every setting, each with a comment. The **Display Settings** panel (**F10**, or hold **Select** or **Start** for two seconds) changes most of them while the game runs and saves them when it closes:
+`settings.ini` in your save folder holds every setting, each with a comment. The **PC Settings** panel (**F10**, or hold **Select** or **Start** for two seconds) changes most of them while the game runs and saves them when it closes:
 
 - aspect ratio (4:3, 16:9, 16:10, 21:9 or 32:9, at the next start), window mode, windowed resolution (the sizes of
   that ratio; applied a second after you stop changing it) and monitor. The fullscreen modes pick their
@@ -128,7 +128,7 @@ The keyboard always plays as player 1, alongside player 1's gamepad:
 
 | Shortcut                                                  | What it does                                |
 | --------------------------------------------------------- | ------------------------------------------- |
-| **F10**, or hold **Select** or **Start** 2 s              | Display Settings                            |
+| **F10**, or hold **Select** or **Start** 2 s              | PC Settings                                 |
 | **L3+R3** (keyboard **X+M**)                              | Cheats                                      |
 | **F9**                                                    | sharpening on or off                        |
 | **F4**, **Select+Start**, or **Back** on the title screen | asks "Exit Resogun?" (No is selected first) |

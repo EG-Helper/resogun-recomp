@@ -36,7 +36,7 @@ The renderer draws at the game's own resolution (`render_resolution=4k`, the def
 window in `post_process.frag`. With `sharpening=1` (the default) that pass draws into an image of the
 window's size, upscaling with FSR 1 EASU (`easu()` in `post_process.frag`) when the window is larger
 than the frame, and FSR 1 RCAS (`rcas.frag`, `host_passes/rcas_pass.cpp`) sharpens it into the frame.
-The only overlay is the PS4's system UI (save list, text entry, trophy notices), the Display Settings
+The only overlay is the PS4's system UI (save list, text entry, trophy notices), the PC Settings
 panel, the Cheats page and the exit prompt (`gpu/shim/resogun_overlay.cpp`).
 
 ## Running from the source tree
@@ -193,7 +193,7 @@ things make the engine use it:
 The main menu's backdrop only covers the middle 16:9, so the menus show dark sides (dark bands
 above and below at 4:3), and the pause menu darkens only the middle 16:9; the HUD stays within
 16:9's frame too. The shape is set for the run: a changed aspect ratio shows "(after restart)" on
-the Display Settings page.
+the PC Settings page.
 
 ## Starting, the title screen and leaving
 
@@ -204,7 +204,7 @@ title screen appears: the AvPlayer opening `title.mp4` marks it (`runtime_pad_ti
 On the title screen, Back (Circle, B, Escape) asks "Exit Resogun?" (`title_back_exits=1`); F4 and
 Select+Start ask anywhere. The prompt is drawn by the overlay and takes the input while open; Yes pushes the same
 quit event as closing the window. Holding Select (SDL's Back button) or Start for two seconds opens the
-Display Settings panel (F10 too): each button's own press is held back while it is down, and a release
+PC Settings panel (F10 too): each button's own press is held back while it is down, and a release
 without a shortcut sends it to the game as a short tap (`menu_buttons`, `src/runtime_pad.c`).
 
 ## Cheats

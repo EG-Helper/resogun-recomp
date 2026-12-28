@@ -88,7 +88,7 @@ Options
   the title screen's Back button. Keyboard keys are set in settings.ini.
   HD textures collects the game's textures while you play and builds an
   upscaled pack with Real-ESRGAN. Saves keeps several save folders.
-  In the game, F10 (or Options held for 2 seconds) opens Display Settings.
+  In the game, F10 (or Options held for 2 seconds) opens PC Settings.
 
 Playing online
   One player hosts. The others join with the invite code the host sends

@@ -37,7 +37,7 @@ int resogun_gpu_choice_confirm(const char *title, const char *const *items, int 
                                  const unsigned char *png, uint64_t size, const char *caption, const char *unavailable);
 /* 1 while a dialog (save list, text entry) is shown: the game's pad input is held neutral. */
 int resogun_gpu_overlay_captures_input(void);
-/* Opens the Display Settings panel (F10, or Select held for 2 s: runtime_pad.c); 1 while it is open. */
+/* Opens the PC Settings panel (F10, or Select held for 2 s: runtime_pad.c); 1 while it is open. */
 void resogun_display_settings_open(void);
 int resogun_display_settings_is_open(void);
 /* Opens the Cheats page (L3+R3: runtime_pad.c). Any thread. */
@@ -92,7 +92,7 @@ int resogun_language(void);
 /* settings.ini render_height (RESOGUN_RENDER_HEIGHT): Everybody's Golf's scene height in PS4 Pro
  * mode, 16:9; 0 leaves it to the game. Valid once resogun_gpu_init returned. */
 int resogun_render_height(void);
-/* settings.ini frame_rate (RESOGUN_FRAME_RATE): 30, 60, 90, 120, 144 or 180; the Display Settings panel
+/* settings.ini frame_rate (RESOGUN_FRAME_RATE): 30, 60, 90, 120, 144 or 180; the PC Settings panel
  * changes it while the game runs. The PS4 vblank runs at it and the engine's target frame rate is set to
  * match at each flip (runtime_game.c). Valid once resogun_gpu_init returned; any thread. */
 int resogun_frame_rate(void);

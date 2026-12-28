@@ -180,7 +180,7 @@ void load_settings() {
     keep_logs = setting_on("logging", true);
 }
 void set_setting(const char* key, const std::string& value) {
-    settings.load(ini_path); // the game may have saved its Display Settings since
+    settings.load(ini_path); // the game may have saved its PC Settings since
     settings.set(key, value);
     settings.save(ini_path);
 }
@@ -752,7 +752,7 @@ const Help helps[] = {
     // Sound & controls
     {ID_VOLUME, L"Master volume", L"How loud the whole game is. 100% is its own level."},
     {ID_AMBIENCE, L"Ambience volume", L"How loud the surroundings are: sea, wind, rain, birds and traffic. 100% is the game's own level. "
-        L"Can also be changed while playing, in the Display Settings (F10)."},
+        L"Can also be changed while playing, in PC Settings (F10)."},
     {ID_SPEAKERS, L"Speakers", L"The speakers the game mixes its sound for."},
     {ID_DEADZONE, L"Stick dead zone", L"Ignores small movement near the middle of the stick. Try 6% for a worn stick that drifts."},
     {ID_OUTER, L"Stick outer zone", L"Reads the stick as fully pushed a little before its rim, for a stick that no longer gets there."},
@@ -2624,7 +2624,7 @@ void create_controls() {
     add(PageDisplay, L"BUTTON", L"60 FPS mode (the game's frame rate priority, held on in every scene)", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 340, 640, 22, ID_SIXTY);
     note_area(PageDisplay, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
-                                L"game. While playing, F10 (or holding Options for 2 seconds) opens the game's Display Settings, where most "
+                                L"game. While playing, F10 (or holding Options for 2 seconds) opens PC Settings, this port's own menu, where most "
                                 L"of these change at once.");
 
     // Graphics
@@ -2649,7 +2649,7 @@ void create_controls() {
     add(PageGraphics, L"BUTTON", L"Flash log, for testing: F8 saves how the last 10 seconds were drawn", BS_AUTOCHECKBOX | WS_TABSTOP,
         30, 322, 640, 22, ID_FLASHLOG);
     note_area(PageGraphics, 372, L"Point at a setting to see what it does. Changes are saved at once and used from the next start of the "
-                                 L"game. While playing, F10 (or holding Options for 2 seconds) opens the game's Display Settings, where most "
+                                 L"game. While playing, F10 (or holding Options for 2 seconds) opens PC Settings, this port's own menu, where most "
                                  L"of these change at once.");
 
     // Sound & controls
@@ -2789,7 +2789,7 @@ void on_command(int id, int code) {
             check(ID_USE_PACK, false);
             break;
         }
-        // The pack stays named while off, so Display Settings in the game can turn it back on.
+        // The pack stays named while off, so PC Settings in the game can turn it back on.
         if (count_files(pack, nullptr)) set_setting("texture_pack", utf8(pack.wstring()));
         set_setting("hd_textures", checked(ID_USE_PACK) ? "1" : "0");
         break;
@@ -3039,7 +3039,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         game_running = false;
         if (server_loopback) stop_server(); // the collab cups' private server ends with the game
         stop_tunnel(); // and a relay join's tunnel
-        load_settings(); // what the game's Display Settings saved
+        load_settings(); // what PC Settings saved in the game
         load_option_controls();
         refresh_saves();
         refresh_trophies();

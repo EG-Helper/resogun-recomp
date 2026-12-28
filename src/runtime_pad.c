@@ -345,7 +345,7 @@ static void host_read(PadData *d, int slot, SDL_Gamepad *g, uint8_t connected_co
 }
 
 /* Host thread: Select (Back/View/Share) or Start (Options/Menu) held alone for MENU_HOLD_US opens the
- * Display Settings panel (as F10); Select and Start down together ask whether to close the game (the
+ * PC Settings panel (as F10); Select and Start down together ask whether to close the game (the
  * exit prompt, as F4). What each button presses (Select the touchpad click, Start Options) is held
  * back while it is down and played as a MENU_TAP_US tap when it is let go without a shortcut; after
  * a shortcut, or while an overlay had the input, it is dropped. */
@@ -379,7 +379,7 @@ static void menu_held(MenuButton *b, uint64_t now) {
     b->used=true;
     if (resogun_display_settings_is_open()) return;
     resogun_display_settings_open();
-    printf("Runtime: %s held; Display Settings opened\n",b->name);
+    printf("Runtime: %s held; PC Settings opened\n",b->name);
 }
 /* Each player's pad has the shortcuts, on its own buttons. */
 static void menu_buttons(PadData *d, int slot, SDL_Gamepad *g, uint64_t now) {

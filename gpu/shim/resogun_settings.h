@@ -194,7 +194,7 @@ struct Values {
     bool skip_intro = true;
     /// Everybody's Golf: the game's display option reads as frame rate priority, its 60 FPS mode
     /// (src/runtime_game.c); read once, before the game starts (startup_frame_rate_priority). On by
-    /// default. The Display Settings panel saves a change for the next start.
+    /// default. The PC Settings panel saves a change for the next start.
     bool startup_frame_rate_priority = true;
     /// Everybody's Golf: the tie-in outfits no add-on grants (Level-5, Final Fantasy 30th, Atelier,
     /// Famitsu): 1 unlocked (granted with the add-ons, src/runtime_game.c, the default), 2 earn
@@ -211,12 +211,12 @@ struct Values {
     /// Everybody's Golf in PS4 Pro mode: the height the game renders its scene at, 16:9 (1080,
     /// 1440, 1800, 2160 or 2880), in either display mode (src/runtime_game.c); 0 leaves it to the
     /// game: 3200x1800 in resolution priority, 1920x1080 in frame rate priority. Read once at start
-    /// (startup_render_height); the Display Settings panel changes it live up to what the memory
+    /// (startup_render_height); the PC Settings panel changes it live up to what the memory
     /// pool set up at start holds (runtime_game_golf_set_render_height).
     int startup_render_height = 0;
     std::atomic<int> render_height{0};
     /// Whether the texture pack is drawn (key hd_textures, on by default). With a pack indexed at
-    /// start the Display Settings panel switches it live; off at start, the pack is not read.
+    /// start the PC Settings panel switches it live; off at start, the pack is not read.
     bool startup_hd_textures = true;
     std::atomic<bool> hd_textures{true};
     /// Texture packs (gpu/shadps4/video_core/texture_cache/texture_pack.h): the folder of
@@ -236,7 +236,7 @@ struct Values {
     std::atomic<bool> prepare_shaders{true};
     /// The game's frame rate: 30, 60, 90, 120, 144 or 180 (ResogunGraphics::FrameRates). The PS4 vblank
     /// (videoout driver) and the engine's target frame rate (src/runtime_game.c, at each flip)
-    /// follow it, so the game speed stays the same; the Display Settings panel changes it live.
+    /// follow it, so the game speed stays the same; the PC Settings panel changes it live.
     std::atomic<int> frame_rate{60};
     /// Speaker layout of the game's audio (AudioChannels), read when the game opens its ports.
     std::atomic<int> audio_channels{AudioChannelsAuto};
@@ -247,7 +247,7 @@ struct Values {
     std::atomic<int> ambience_volume{100};
     /// RenderResolution, 4k by default; read once, before the game starts.
     int startup_render_resolution = Render4k;
-    /// What the Display Settings pages save for the next start.
+    /// What the PC Settings pages save for the next start.
     std::atomic<int> render_resolution{Render4k};
     /// FSR 1 RCAS sharpening of the picture as the window shows it (key sharpening,
     /// RESOGUN_SHARPENING; on by default): the presenter reads it at each frame.
@@ -277,7 +277,7 @@ struct Values {
     /// settings of LowGraphicsPreset() are in force. low_graphics is what runs now; low_graphics_saved
     /// is what settings.ini says (the command line only changes the run). While it is on, the keys
     /// the preset takes over are saved from low_user, the player's own values, so turning it off
-    /// puts them back. Read at start; the Display Settings panel switches it (SetLowGraphics).
+    /// puts them back. Read at start; the PC Settings panel switches it (SetLowGraphics).
     std::atomic<bool> low_graphics{false};
     std::atomic<bool> low_graphics_saved{false};
     GraphicsSnapshot low_user;
@@ -327,7 +327,7 @@ inline bool SwitchLowGraphics(Values& v, bool on, bool startup) {
     v.low_graphics = on;
     return true;
 }
-/// Turns the preset on or off from the Display Settings panel and saves the choice for the next start.
+/// Turns the preset on or off from the PC Settings panel and saves the choice for the next start.
 void SetLowGraphics(bool on);
 
 /// Reads the file, then the environment overrides. Called once at start. When the save folder has

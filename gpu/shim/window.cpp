@@ -23,7 +23,7 @@
 namespace Frontend {
 
 // resogun: the display the window opens on: settings.ini monitor (the launcher's Monitor, and the one last
-// picked in the Display Settings panel) or RESOGUN_MONITOR, an index into SDL_GetDisplays() (the order SDL
+// picked in the PC Settings panel) or RESOGUN_MONITOR, an index into SDL_GetDisplays() (the order SDL
 // lists them in); empty or not a number means the primary display. One that is not connected falls back
 // to the primary with a diagnostic. SDL_WINDOWPOS_CENTERED is SDL_WINDOWPOS_CENTERED_DISPLAY(0), so the
 // primary stays the safe default on every path.
@@ -80,7 +80,7 @@ static std::vector<std::pair<int, int>> FullscreenModes(SDL_DisplayID display) {
     return sizes;
 }
 
-// The window sizes of each aspect ratio for the Display Settings page: the display's fullscreen
+// The window sizes of each aspect ratio for the PC Settings page: the display's fullscreen
 // modes of that shape and the common sizes of it, all within the desktop, largest first; a shape
 // with none gets the desktop's size fitted to it. A saved window size of another shape than
 // aspect_ratio moves to the nearest in height of that shape's.
