@@ -26,7 +26,9 @@ int main() {
     assert((published == std::vector<int>{1, 3}));
     assert(queue.Bytes() == 0);
     assert(!queue.CanFit(65ull << 20));
-    for (int i = 0; i < 64; ++i) queue.Push(0x1000, 1, 6, i);
+    for (int i = 0; i < 145; ++i) queue.Push(0x1000, 1, 6, i);
+    assert(queue.CanFit(1));  // a batch of water height maps (Nam Rong Bay) fits at once
+    for (int i = 145; i < 512; ++i) queue.Push(0x1000, 1, 6, i);
     assert(!queue.CanFit(1));
     assert(queue.RequiredTick(0x1ff0, 1) == 6);
     assert(queue.RequiredTick(0x3000, 1) == 0);
@@ -160,5 +162,29 @@ int main() {
         assert(Queue::KeepCpuWrites(newer, gpu_b.data(), read) >= 8);
         assert(gpu_b[0] == 0x5a);                                        // the CPU word kept
         assert(gpu_b[0x20] == 0x32 && gpu_b[0xff] == 0x32);              // A's pixels: B's land
+    }
+    {
+        // The pages from the first copy to the last are remembered, and asked first: they follow the
+        // copies when some retire and when others come, whole pages at both ends.
+        VideoCore::ReadbackQueue<int> far_apart;
+        const auto none = [](auto&) {};
+        assert(far_apart.RequiredTick(0x0, 0x10000000) == 0);
+        far_apart.Push(0x10800, 0x100, 1, 0);
+        far_apart.Push(0x90800, 0x100, 2, 1);
+        assert(far_apart.RequiredTick(0x50000, 16) == 0);                // between the two
+        assert(far_apart.RequiredTick(0x10000, 1) == 1);                 // the first copy's page
+        assert(far_apart.RequiredTick(0x90fff, 1) == 2 && far_apart.RequiredTick(0x91000, 1) == 0);
+        far_apart.Retire([](auto tick) { return tick <= 1; }, none);
+        assert(far_apart.RequiredTick(0x10800, 1) == 0 && far_apart.RequiredTick(0x90800, 1) == 2);
+        far_apart.Push(0x4800, 0x100, 3, 2);                             // below what is left
+        assert(far_apart.RequiredTick(0x4000, 1) == 3 && far_apart.RequiredTick(0x90800, 1) == 2);
+        unsigned gone = 0;
+        far_apart.Cancel(0x4800, 1, [&](auto&) { ++gone; });
+        far_apart.Cancel(0x200000, 1, [&](auto&) { ++gone; });
+        assert(gone == 1);
+        far_apart.Retire([](auto) { return true; }, none);
+        assert(far_apart.RequiredTick(0x0, 0x10000000) == 0 && far_apart.Bytes() == 0);
+        far_apart.Push(0x300000, 0x1000, 4, 3);
+        assert(far_apart.RequiredTick(0x300000, 1) == 4 && far_apart.RequiredTick(0x90800, 1) == 0);
     }
 }

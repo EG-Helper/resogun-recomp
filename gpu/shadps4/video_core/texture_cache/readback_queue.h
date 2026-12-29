@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cassert>
 #include <deque>
@@ -39,17 +40,19 @@ public:
         return {begin, end > begin ? end : begin};
     }
     bool CanFit(std::uint64_t size) const {
-        return entries.size() < 64 && size <= MaxBytes && bytes <= MaxBytes - size;
+        return entries.size() < MaxCopies && size <= MaxBytes && bytes <= MaxBytes - size;
     }
     void Push(std::uint64_t address, std::uint64_t size, std::uint64_t tick, Payload payload) {
         assert(CanFit(size));
         entries.push_back(Entry{address, size, tick, std::move(payload), true, true, 0, {}});
         bytes += size;
+        Widen(entries.back());
     }
     /// `exact`: only copies sharing bytes with the range, not just a page (resogun: for consumers
     /// that read or drop exactly those bytes, e.g. an image upload).
     std::uint64_t RequiredTick(std::uint64_t address, std::uint64_t size, bool exact = false) const {
         std::uint64_t tick = 0;
+        if (!Near(address, size)) return tick;
         for (const auto& entry : entries) {
             if (entry.valid && entry.watched && Overlaps(entry, address, size, exact)) tick = entry.tick;
         }
@@ -57,6 +60,7 @@ public:
     }
     template <typename Callback>
     void Cancel(std::uint64_t address, std::uint64_t size, Callback&& cancel, bool exact = false) {
+        if (!Near(address, size)) return;
         for (auto& entry : entries) {
             if (entry.valid && Overlaps(entry, address, size, exact)) {
                 cancel(entry);
@@ -71,6 +75,7 @@ public:
     unsigned ReleaseOutside(std::uint64_t address, std::uint64_t size, std::uint64_t max_size,
                             Release&& release) {
         unsigned released = 0;
+        if (!Near(address, size)) return released;
         for (auto& entry : entries) {
             if (entry.valid && entry.watched && entry.size <= max_size &&
                 OverlapsPage(entry, address, size) &&
@@ -93,6 +98,7 @@ public:
     unsigned ReleaseEdge(std::uint64_t address, std::uint64_t size, Release&& release) {
         unsigned released = 0;
         if (!size || ((address ^ (address + size - 1)) & ~std::uint64_t{4095})) return 0;
+        if (!Near(address, size)) return 0;
         const std::uint64_t page = address & ~std::uint64_t{4095};
         for (auto& entry : entries) {
             if (!entry.valid || !entry.watched || !OverlapsPage(entry, address, size) ||
@@ -173,16 +179,32 @@ public:
     }
     template <typename Ready, typename Complete>
     void Retire(Ready&& ready, Complete&& complete) {
+        const std::size_t before = entries.size();
         while (!entries.empty() && ready(entries.front().tick)) {
             complete(entries.front());
             bytes -= entries.front().size;
             entries.pop_front();
         }
+        if (entries.size() == before) return;
+        low = ~std::uint64_t{0};
+        high = 0;
+        for (const auto& entry : entries) Widen(entry);
     }
     std::uint64_t Bytes() const { return bytes; }
     const std::deque<Entry>& Entries() const { return entries; }
 
 private:
+    /// The whole pages from the first copy's to the last one's. Every draw asks about its buffers, and
+    /// hardly any of them is near a copy: this keeps a full queue as cheap to ask as an empty one.
+    void Widen(const Entry& entry) {
+        const std::uint64_t begin = entry.address & ~std::uint64_t{4095};
+        const std::uint64_t end = (entry.address + entry.size + 4095) & ~std::uint64_t{4095};
+        if (begin < low) low = begin;
+        if (end > high) high = end;
+    }
+    bool Near(std::uint64_t address, std::uint64_t size) const {
+        return size && address < high && low < address + size;
+    }
     /// Records the copy's bytes within [begin, begin + size) as no longer protected.
     static void Unprotected(Entry& entry, std::uint64_t begin, std::uint64_t size) {
         const std::uint64_t lo = begin > entry.address ? begin : entry.address;
@@ -203,8 +225,12 @@ private:
         const bool bytes = size && address < entry.address + entry.size && entry.address < address + size;
         return bytes || (!exact && OverlapsPage(entry, address, size));
     }
+    /// resogun: Nam Rong Bay copies about 145 small water height maps back in one go, 15 times a
+    /// second. With room for 64 each of these batches waited twice for the whole GPU.
+    static constexpr std::size_t MaxCopies = 512;
     static constexpr std::uint64_t MaxBytes = 64ull << 20;
     std::deque<Entry> entries;
     std::uint64_t bytes = 0;
+    std::uint64_t low = ~std::uint64_t{0}, high = 0;
 };
 } // namespace VideoCore

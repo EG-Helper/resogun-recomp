@@ -28,6 +28,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - The Monitor chosen in the launcher is used: the game always opened on the primary display before
 - New option Flash log on the launcher's Graphics tab, off by default, for testing: when part of the picture flashes for a moment, press F8 right after it, and how the last 10 seconds were drawn goes into a `flash-....zip` in the log folder, to attach to a report. It has small copies of the pictures and numbers about the drawing, no game files. Uses 100 to 200 MB of memory while it is on
 - The `Press:` lines in the game's log now end with the time until the graphics driver counts the picture as shown, on drivers that can tell
+- Nam Rong Bay: the game no longer stops about 30 times a second for the graphics card to finish while it reads back the height of the water. The course ran at 60 FPS on a fast PC before and after; with the game held to one and a half processor cores, about a third as many pictures came late
 
 ## v0.1.14
 
