@@ -30,6 +30,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - The `Press:` lines in the game's log now end with the time until the graphics driver counts the picture as shown, on drivers that can tell
 - Nam Rong Bay: the game no longer stops about 30 times a second for the graphics card to finish while it reads back the height of the water. The course ran at 60 FPS on a fast PC before and after; with the game held to one and a half processor cores, about a third as many pictures came late
 - Fixed a slowdown that came in about one start in four and stayed until the game was closed: the memory for what each object is drawn with could fill up and was then never emptied, so every picture cost more processor time. In v0.1.14 too. Most noticeable on slower processors: held to one processor core, Nam Rong Bay ran at 20 FPS with it and at 31 without
+- A little less processor work for every picture on PCs with 8 or more processor threads: finding out what changed since the last object drawn is much quicker
 
 ## v0.1.14
 
