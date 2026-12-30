@@ -1,5 +1,6 @@
 /* The uploads of the game's packets (src/runtime_golf.c): one carries what waits for all players, and one
- * player's leaving does not lose the others' packets. With arguments it measures instead of testing:
+ * player's leaving does not lose the others' packets. And the watched camera, which starts at its own speed
+ * after a standstill. With arguments it measures instead of testing:
  * rudp-test <round trip ms> <other players> <seconds>. */
 #include "../src/runtime_golf.c"
 #undef NDEBUG
@@ -148,6 +149,79 @@ static void play(int others,double seconds,uint64_t *worst_ms,size_t *written,si
     pthread_mutex_unlock(&golf_rudp_lock);
 }
 
+static void camera(uint8_t *message,uint32_t clock,float x,uint8_t flags) {
+    const uint16_t length=GOLF_CAMERA_BYTES-1;
+    memset(message,0,GOLF_CAMERA_BYTES);
+    message[0]=0x0a; message[3]=1; message[4]=2; message[5]=(uint8_t)(clock/15);
+    memcpy(message+1,&length,2); memcpy(message+9,&clock,4); memcpy(message+13,&x,4);
+    message[0x61]=flags;
+}
+
+/* The watching game: it keeps two cameras, drops one that equals the last (0xdf7680), moves the older one's
+ * clock up to 30 ticks before the newer one's, and runs its own clock between them. */
+static struct { int clock; float x; } shown[2];
+static int watch;
+static void watch_take(const uint8_t *message) {
+    int clock; float x;
+    memcpy(&clock,message+9,4); memcpy(&x,message+13,4);
+    if (x==shown[1].x) return;
+    shown[0]=shown[1];
+    shown[1].clock=clock; shown[1].x=x;
+}
+static float watch_tick(void) {
+    if (shown[1].clock-shown[0].clock>30) shown[0].clock=shown[1].clock-30;
+    if (++watch>shown[1].clock) watch=shown[1].clock;
+    if (watch<shown[0].clock) watch=shown[0].clock;
+    return shown[0].x+(shown[1].x-shown[0].x)*(float)(watch-shown[0].clock)/(float)(shown[1].clock-shown[0].clock);
+}
+/* Still at 100 until tick 300, then 2 further every tick: the largest move in one tick the watcher sees. */
+static float watch_largest(int cure) {
+    GolfCameraLast last={0};
+    uint8_t message[GOLF_CAMERA_BYTES], before[GOLF_CAMERA_BYTES];
+    float largest=0, was=100;
+    camera(message,15,100,0);
+    golf_camera_before(&last,2,message,sizeof message,500,before);
+    shown[0].clock=0; shown[1].clock=15; shown[0].x=shown[1].x=100; watch=15;
+    for (int tick=300;tick<420;++tick) {
+        if (tick%15==0 && tick>300) {
+            camera(message,(uint32_t)tick,100+2*(float)(tick-300),0);
+            if (golf_camera_before(&last,2,message,sizeof message,(uint64_t)tick*100/3,before) && cure) watch_take(before);
+            watch_take(message);
+        }
+        const float x=watch_tick();
+        if (x-was>largest) largest=x-was;
+        was=x;
+    }
+    return largest;
+}
+
+static void camera_start(void) {
+    GolfCameraLast last={0};
+    uint8_t a[GOLF_CAMERA_BYTES], b[GOLF_CAMERA_BYTES], before[GOLF_CAMERA_BYTES];
+    uint32_t clock; float x;
+    /* The first of all, the next one in its turn, and other messages: nothing in between. */
+    camera(a,0,74.5f,0);    assert(!golf_camera_before(&last,2,a,sizeof a,1000,before));
+    camera(a,15,75.5f,0xe3); assert(!golf_camera_before(&last,2,a,sizeof a,1500,before));
+    memcpy(b,a,sizeof b); b[0]=0x0b;
+    assert(!golf_camera_before(&last,2,b,sizeof b,1600,before) && !golf_camera_before(&last,2,a,sizeof a-1,1600,before));
+    /* After a standstill: the last camera, 15 ticks before the new one, without the signals for one time. */
+    camera(b,285,60,0); assert(golf_camera_before(&last,2,b,sizeof b,10500,before));
+    memcpy(&clock,before+9,4); memcpy(&x,before+13,4);
+    assert(clock==270 && x!=75.5f && x>75.4999f && x<75.5001f && before[0x61]==0xc0 && before[5]==a[5]);
+    assert(!memcmp(before,a,9) && !memcmp(before+17,a+17,0x61-17) && !memcmp(before+0x62,a+0x62,3));
+    /* A cut, another stroke (its clock starts again, or does not fit the time), another player: nothing. */
+    camera(a,600,50,1);  assert(!golf_camera_before(&last,2,a,sizeof a,21000,before));
+    camera(a,0,10,0);    assert(!golf_camera_before(&last,2,a,sizeof a,30000,before));
+    camera(a,60,20,0);   assert(!golf_camera_before(&last,2,a,sizeof a,60000,before));
+    camera(a,120,30,0);  assert(!golf_camera_before(&last,3,a,sizeof a,62000,before));
+    camera(a,180,40,0);  a[4]=3; assert(!golf_camera_before(&last,3,a,sizeof a,64000,before));
+    /* A camera at 0 differs in another coordinate, or is left out. */
+    camera(a,240,0,0);   a[4]=3; assert(golf_camera_before(&last,3,a,sizeof a,66000,before));
+    camera(b,300,5,0);   b[4]=3; assert(!golf_camera_before(&last,3,b,sizeof b,68000,before));
+    /* 2 a tick is what the player's camera does; without the copy the watcher sees it jump. */
+    assert(watch_largest(0)>10 && watch_largest(1)<2.01f);
+}
+
 int main(int argc,char **argv) {
     uint64_t worst;
     size_t written, arrived;
@@ -207,6 +281,7 @@ int main(int argc,char **argv) {
     assert(!pthread_create(&worker,NULL,golf_rudp_worker,NULL));
     play(3,2,&worst,&written,&arrived);
     assert(written==180 && arrived*3>written*2);
+    camera_start();
     puts("rudp-test: ok");
     return 0;
 }

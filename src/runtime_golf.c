@@ -410,6 +410,8 @@ typedef struct {
     uint8_t signaling;
     M2LocalMember members[M2_LOCAL_CAPACITY];
 } M2LocalRoom;
+enum { GOLF_CAMERA_BYTES=0x65, GOLF_CAMERA_STEP=15 };
+typedef struct { uint8_t bytes[GOLF_CAMERA_BYTES]; uint16_t sender; uint64_t ms; } GolfCameraLast;
 typedef struct {
     uint64_t generation;
     uint16_t ctx;
@@ -422,6 +424,7 @@ typedef struct {
     uint32_t room_flags;
     uint64_t signal_registration, room_message_ack;
     uint8_t room_message_relay[16];
+    GolfCameraLast camera;
     uint64_t game_lobby; /* the lobby id the game joined (GOLF_LOCAL_WORLD may map it to another world) */
 } M2LocalSession;
 
@@ -1563,6 +1566,7 @@ static void m2_room_clear(M2LocalSession *session,int notify) {
     session->room_flags=0;
     memset(session->room_message_relay,0,sizeof session->room_message_relay);
     session->room_message_ack=0;
+    session->camera.sender=0;
     m2_room_publish(session);
     if (notify) {
         /* 0xa7eab0 copies 32 bytes. 0xa81ebb reads error at +4 and cause at +0. */
@@ -1905,6 +1909,49 @@ static int m2_room_message_deliver(const M2LocalSession *session,uint16_t sender
     return 1;
 }
 
+/* The camera of a player who lines up a shot: 0x0a, then its length, kind and player, a counter, the turn's
+ * clock (30 a second), the camera and one byte of flags. It is sent every 15 ticks, but only when it has
+ * changed. After a standstill the watching game spreads the first step over 30 ticks (0x15cb7f), and the
+ * next message cuts that short after 15: half as fast for half a second, then a jump, at every movement.
+ * What the sender would have sent just before, had it not been standing still, is its last camera with a
+ * clock 15 ticks before the new one; handed over in between, the first step runs at its own speed.
+ * The game drops a camera equal to the one before (0xdf7680), so the copy differs in the last bit of one
+ * coordinate. The low six flags are signals for one time and leave the copy, as in the sender's own
+ * (0x15f0fb); flag 1 of a new camera is a cut, with nothing to spread. A copy keeps its old counter. */
+static int golf_camera_before(GolfCameraLast *last,uint16_t sender,const uint8_t *message,size_t size,
+                              uint64_t ms,uint8_t *before) {
+    if (size!=GOLF_CAMERA_BYTES || message[0]!=0x0a) return 0;
+    uint32_t was, is, clock;
+    memcpy(&was,last->bytes+9,4);
+    memcpy(&is,message+9,4);
+    int due=last->sender==sender && !memcmp(last->bytes,message,5) && !(message[0x61]&1) &&
+            was<0x7fffffff && is<0x7fffffff && is>was+GOLF_CAMERA_STEP;
+    if (due) {
+        /* Both from one stroke: the time between them fits their clocks. */
+        const uint64_t ticks=(uint64_t)(is-was)*100/3, passed=ms-last->ms;
+        due=passed+1500>ticks && passed<ticks+1500;
+    }
+    if (due) {
+        memcpy(before,last->bytes,GOLF_CAMERA_BYTES);
+        clock=is-GOLF_CAMERA_STEP;
+        memcpy(before+9,&clock,4);
+        before[0x61]&=0xc0;
+        due=0;
+        for (int at=13;at<25 && !due;at+=4) {
+            uint32_t bits;
+            memcpy(&bits,before+at,4);
+            if (!(bits&0x7f800000)) continue; /* 0 stays 0 for the game */
+            bits^=1;
+            memcpy(before+at,&bits,4);
+            due=1;
+        }
+    }
+    memcpy(last->bytes,message,GOLF_CAMERA_BYTES);
+    last->sender=sender;
+    last->ms=ms;
+    return due;
+}
+
 static void m2_room_messages_fetch(M2LocalSession *session) {
     pthread_mutex_lock(&m2_lock);
     const int active=m2_room_message_cb && m2_ctx==session->ctx && m2_generation==session->generation;
@@ -1933,9 +1980,15 @@ static void m2_room_messages_fetch(M2LocalSession *session) {
     if (offset!=length) return;
     for (uint16_t i=0;i<count;++i) {
         const uint8_t *row=rows[i];
-        const uint16_t sender=m2_room_u16(row+8);
-        if (!m2_room_find(&session->room,sender) ||
-            !m2_room_message_deliver(session,sender,row+14,m2_room_u16(row+12),registration)) break;
+        const uint16_t sender=m2_room_u16(row+8), size=m2_room_u16(row+12);
+        if (!m2_room_find(&session->room,sender)) break;
+        struct timespec now;
+        uint8_t before[GOLF_CAMERA_BYTES];
+        clock_gettime(CLOCK_MONOTONIC,&now);
+        if (golf_camera_before(&session->camera,sender,row+14,size,
+                               (uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000,before) &&
+            !m2_room_message_deliver(session,sender,before,sizeof before,registration)) break;
+        if (!m2_room_message_deliver(session,sender,row+14,size,registration)) break;
         session->room_message_ack=m2_room_u64(row);
     }
 }
