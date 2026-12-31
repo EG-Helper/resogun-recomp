@@ -125,6 +125,9 @@ int resogun_responsive_shot_bar(void);
  * shown as soon as they were drawn, but too late for their refresh, since start; whether Low latency shows
  * every picture so; and to show them so from here on without it. */
 unsigned long long resogun_gpu_since_vblank_us(void);
+/* Waits until the draw lists with a flip that the game has handed over were read to their end, for at
+ * most so many milliseconds: 1, or 0 when that ran out. For src/runtime_game.c (golf_second_send). */
+int resogun_gpu_wait_lists_read(unsigned milliseconds);
 unsigned resogun_gpu_late_pictures(void);
 int resogun_gpu_low_latency(void);
 void resogun_gpu_show_at_once(int on);

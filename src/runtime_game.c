@@ -812,6 +812,55 @@ int runtime_game_golf_cb_order(unsigned char *image) {
     return 1;
 }
 
+/* Everybody's Golf 1.17: the ground flashing black in flat pieces, with frame rate priority on a PC
+ * that does not keep up. The game then shows each round twice from one draw list: its thread "60FPS"
+ * (0xfd0c70) waits until the first picture is shown, writes the second one's matrices over the first
+ * one's and sends the list again. That wait can end a picture too early (one flip event left over, or
+ * its "running late" flag, 0x2cea1da, which goes on without a wait) and stays early from then on. On a
+ * PS4 the GPU is done with the list by then; this runtime's GPU thread may still be reading it. The
+ * ground is the only thing drawn twice in a picture (depth, then colour), so with the matrices changed
+ * in between its colour pass fails the depth test for whole triangles. Patched: the last thing the
+ * thread asks for before it writes, on both ways there, is the vblank count (call at 0xfd0cf6); after
+ * it, it is held until the lists sent so far have been read. The count comes first, so the game still
+ * decides as before whether the second picture is too late to be sent.
+ * RESOGUN_GOLF_SECOND_SEND=0 leaves the game as it is. */
+#define GOLF_SECOND_SEND 0xfd0cebu
+#define GOLF_VBLANK_STATUS_STUB 0x10fed60u
+static int32_t (ABI *golf_vblank_status)(int32_t handle,void *status);
+
+static ABI int32_t golf_second_send(int32_t handle,void *status) {
+    const int32_t result=golf_vblank_status(handle,status);
+    resogun_gpu_wait_lists_read(1000); /* a list held up longer than that: go on as the game would */
+    return result;
+}
+
+int runtime_game_golf_second_send(unsigned char *image) {
+    static const unsigned char at_ceb[16]={0x48,0x8d,0x75,0x90,                    /* lea rsi, [rbp-0x70] */
+                                           0x48,0x89,0x85,0x60,0xff,0xff,0xff,     /* mov [rbp-0xa0], rax */
+                                           0xe8,0x65,0xe0,0x12,0x00};              /* call sceVideoOutGetVblankStatus */
+    const char *env=getenv("RESOGUN_GOLF_SECOND_SEND");
+    if (!clock_foreign || (env && env[0]=='0')) return 0;
+    unsigned char *site=image+GOLF_SECOND_SEND;
+    if (memcmp(site,at_ceb,sizeof at_ceb)) {
+        puts("Second picture: its thread is not where eboot 1.17 has it; not patched");
+        return 0;
+    }
+    unsigned char *stub=runtime_low_map(4096,PROT_READ|PROT_WRITE|PROT_EXEC), *p=stub;
+    if (!stub) return 0;
+    const uint64_t to=(uint64_t)(uintptr_t)stub, call=(uint64_t)(uintptr_t)golf_second_send,
+                   back=(uint64_t)(uintptr_t)(site+sizeof at_ceb);
+    memcpy(p,at_ceb,11); p+=11;
+    *p++=0x48; *p++=0xb8; memcpy(p,&call,8); p+=8;          /* mov rax, golf_second_send */
+    *p++=0xff; *p++=0xd0;                                   /* call rax */
+    *p++=0xff; *p++=0x25; memset(p,0,4); p+=4; memcpy(p,&back,8); /* jmp [rip]: back */
+    void *status=image+GOLF_VBLANK_STATUS_STUB;
+    memcpy(&golf_vblank_status,&status,sizeof status);
+    site[0]=0xff; site[1]=0x25; memset(site+2,0,4); memcpy(site+6,&to,8); /* jmp [rip]: the stub */
+    memset(site+14,0x90,2);
+    puts("Second picture: its matrices wait until the first one's list is read (RESOGUN_GOLF_SECOND_SEND=0 turns it off)");
+    return 1;
+}
+
 /* Everybody's Golf 1.17: the wind of an online round. Each hole's wind update (0x601120) re-seeds
  * its xorshift128 (+0x6c..+0x78) when the hole's settings or the date change. In the online modes
  * (0x2ec48 of [0x2c9a068] from 14 to 25) the seed is the title clock's date ((2017 - year) & 7 << 26,
