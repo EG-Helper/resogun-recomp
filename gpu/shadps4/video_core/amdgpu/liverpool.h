@@ -18,6 +18,7 @@
 #include <vector>
 #include <queue>
 
+#include "video_core/amdgpu/sent_work.h" // resogun
 #include "common/assert.h"
 #include "common/slot_vector.h"
 #include "common/types.h"
@@ -137,6 +138,10 @@ public:
         }();
         return num_submits == 0 && (work_retired || !use_retired);
     }
+
+    /// resogun: holds the calling thread of the game until all that was handed over before is drawn
+    /// and its pictures have landed in the game's memory, for `limit` at most.
+    SentWork::Held HoldUntilLanded(std::chrono::milliseconds limit);
 
     void SetVoPort(Libraries::VideoOut::VideoOutPort* port) {
         vo_port = port;
@@ -292,6 +297,7 @@ private:
     /// decrements num_submits once it has decoded a submission, before that). Under
     /// submit_mutex with num_submits.
     std::atomic<bool> work_retired{true};
+    SentWork sent_work; ///< resogun
     std::atomic<u32> num_commands{};
     std::atomic<bool> submit_done{};
     std::mutex submit_mutex;
