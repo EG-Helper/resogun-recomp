@@ -340,6 +340,10 @@ set_target_properties(low-graphics-test PROPERTIES CXX_STANDARD 20)
 target_compile_options(low-graphics-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_executable(miss-flash-test EXCLUDE_FROM_ALL ../tests/test_miss_flash.cpp)
 target_compile_options(miss-flash-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+# shim/resogun_lists_read.h: waiting for the game's draw lists to be read.
+add_executable(lists-read-test EXCLUDE_FROM_ALL ../tests/test_lists_read.cpp)
+set_target_properties(lists-read-test PROPERTIES CXX_STANDARD 20)
+target_compile_options(lists-read-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 # shim/resogun_display_sync.h: following a fast display, and leaving a waiting picture out.
 add_executable(display-sync-test EXCLUDE_FROM_ALL ../tests/test_display_sync.cpp)
 set_target_properties(display-sync-test PROPERTIES CXX_STANDARD 20)

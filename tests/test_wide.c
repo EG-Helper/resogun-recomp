@@ -349,7 +349,47 @@ static void shot_bar_option(void) {
     free(image);
 }
 
+/* The second picture's thread: its refresh count, then the hold, before it goes on; the registers and
+ * the stack slot of the replaced bytes as the game has them. */
+static int second_order, second_counted, second_held;
+int resogun_gpu_wait_lists_read(unsigned milliseconds) {
+    assert(milliseconds>=100);
+    second_held=++second_order;
+    return 1;
+}
+static ABI int32_t second_count(int32_t handle,uint64_t *status) {
+    assert(!((uintptr_t)__builtin_frame_address(0)&15));
+    second_counted=++second_order;
+    *status=1000u+(unsigned)handle;
+    return 0;
+}
+static void second_send(void) {
+    static const unsigned char before[14]={0x55,0x48,0x89,0xe5,0x48,0x81,0xec,0xc0,0x00,0x00,0x00, /* push rbp; mov rbp, rsp; sub rsp, 0xc0 */
+                                           0x48,0x89,0xf0},                                        /* mov rax, rsi */
+                               code[16]={0x48,0x8d,0x75,0x90,0x48,0x89,0x85,0x60,0xff,0xff,0xff,0xe8,0x65,0xe0,0x12,0x00},
+                               after[13]={0x48,0x8b,0x45,0x90,0x48,0x03,0x85,0x60,0xff,0xff,0xff,0xc9,0xc3}; /* the count + what was rax */
+    const int foreign=clock_foreign;
+    unsigned char *image=runtime_low_map(0x1100000,0), *site=image+GOLF_SECOND_SEND, *stub=image+GOLF_VBLANK_STATUS_STUB;
+    assert(image);
+    memcpy(site-sizeof before,before,sizeof before); memcpy(site,code,sizeof code); memcpy(site+sizeof code,after,sizeof after);
+    ABI int32_t (*count)(int32_t,uint64_t *)=second_count;
+    stub[0]=0xff; stub[1]=0x25; memcpy(stub+6,&count,8);        /* the import's jmp */
+    uint64_t (ABI *run)(int32_t,uint64_t); unsigned char *entry=site-sizeof before; memcpy(&run,&entry,sizeof entry);
+    assert(run(7,50)==1057 && second_counted==1 && !second_held);
+    clock_foreign=0;                                             /* another game */
+    assert(!runtime_game_golf_second_send(image) && !memcmp(site,code,sizeof code));
+    clock_foreign=1;
+    site[12]^=1;                                                 /* another eboot */
+    assert(!runtime_game_golf_second_send(image) && site[0]==0x48);
+    site[12]^=1;
+    assert(runtime_game_golf_second_send(image)==1 && !memcmp(site+sizeof code,after,sizeof after));
+    second_order=0;
+    assert(run(7,50)==1057 && second_counted==1 && second_held==2);
+    clock_foreign=foreign;
+}
+
 int main(void) {
+    second_send();
     shot_bar();
     shot_bar_option();
     test_unlock();

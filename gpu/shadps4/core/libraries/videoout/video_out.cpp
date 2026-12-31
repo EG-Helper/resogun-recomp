@@ -16,6 +16,7 @@
 #include "core/platform.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "resogun_overlay.h"
+#include "resogun_lists_read.h"
 #include "resogun_settings.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
@@ -354,6 +355,8 @@ s32 PS4_SYSV_ABI sceVideoOutGetBufferLabelAddress(s32 handle, uintptr_t* label_a
     return 16;
 }
 
+static ResogunListsRead lists_read; // resogun: for resogun_gpu_wait_lists_read
+
 s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, void** unk) {
     auto* port = driver->GetPort(handle);
     if (!port) {
@@ -362,9 +365,11 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
 
     const u32 press = runtime_press_submit(runtime_press_now());
     const s64 tick = driver->LastTick();
+    lists_read.Sent();
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
             ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occured");
+            lists_read.Read();
             // resogun: Everybody's Golf once reached this with the label not yet 1 during the Open
             // Course load (an IRQ ahead of the label write, or the same buffer flipped twice). The flip
             // itself is valid, so log it and present instead of ending the run.
@@ -540,6 +545,11 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
 } // namespace Libraries::VideoOut
 
 // resogun: the display's side of the shot bar's pictures (gpu/resogun_gpu.h).
+extern "C" int resogun_gpu_wait_lists_read(unsigned milliseconds) {
+    using Libraries::VideoOut::lists_read;
+    return lists_read.Wait(std::chrono::milliseconds(milliseconds));
+}
+
 extern "C" unsigned long long resogun_gpu_since_vblank_us(void) {
     using namespace std::chrono;
     const auto now = steady_clock::now().time_since_epoch().count();

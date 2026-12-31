@@ -1286,6 +1286,7 @@ int main(int argc, char **argv) {
     if (gpu_enabled) runtime_game_golf_sixty(image); /* the 60 FPS option everywhere */
     if (gpu_enabled) runtime_game_golf_resolution(image); /* settings.ini render_height */
     if (gpu_enabled) runtime_game_golf_cb_order(image); /* issue #6 */
+    if (gpu_enabled) runtime_game_golf_second_send(image); /* black ground at 60 FPS */
     if (gpu_enabled) runtime_game_golf_collab(image); /* settings.ini collab_items */
     if (gpu_enabled) runtime_game_golf_room_wind(image); /* each online room its own wind */
     if (gpu_enabled) runtime_game_golf_practice(image); /* settings.ini practice_mode */

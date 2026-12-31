@@ -69,6 +69,7 @@ int runtime_game_cheats(unsigned char *image);
 int runtime_game_golf_sixty(unsigned char *image);
 int runtime_game_golf_resolution(unsigned char *image);
 int runtime_game_golf_cb_order(unsigned char *image);
+int runtime_game_golf_second_send(unsigned char *image);
 /* settings.ini practice_mode: the last shot can be taken again. runtime_pad_retry: its key is held. */
 int runtime_game_golf_practice(unsigned char *image);
 int runtime_pad_retry(void);
