@@ -31,6 +31,8 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - Nam Rong Bay: the game no longer stops about 30 times a second for the graphics card to finish while it reads back the height of the water. The course ran at 60 FPS on a fast PC before and after; with the game held to one and a half processor cores, about a third as many pictures came late
 - Fixed a slowdown that came in about one start in four and stayed until the game was closed: the memory for what each object is drawn with could fill up and was then never emptied, so every picture cost more processor time. In v0.1.14 too. Most noticeable on slower processors: held to one processor core, Nam Rong Bay ran at 20 FPS with it and at 31 without
 - A little less processor work for every picture on PCs with 8 or more processor threads: finding out what changed since the last object drawn is much quicker
+- Online: the picture is much steadier while you watch another player line up a shot. The game sends their camera twice a second, but this port picked it up only once a second; now it looks ten times a second. Each movement also starts at its own speed: before, the camera crept for half a second and then snapped ahead. Small hesitations are left when a message arrives late. The PC that watches needs this version; the others may have an older one
+- Online, with three or more players: what a guest's PC sends to the others no longer piles up. Each upload carried packets for one player only, so with several players the rest had to wait longer and longer. Every guest needs this version for their own packets
 
 ## v0.1.14
 

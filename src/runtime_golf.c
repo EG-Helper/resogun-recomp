@@ -410,11 +410,13 @@ typedef struct {
     uint8_t signaling;
     M2LocalMember members[M2_LOCAL_CAPACITY];
 } M2LocalRoom;
+enum { GOLF_CAMERA_BYTES=0x65, GOLF_CAMERA_STEP=15 };
+typedef struct { uint8_t bytes[GOLF_CAMERA_BYTES]; uint16_t sender; uint64_t ms; } GolfCameraLast;
 typedef struct {
     uint64_t generation;
     uint16_t ctx;
     uint8_t world, ready;
-    struct timespec next_poll;
+    struct timespec next_poll, next_messages;
     M2LocalRoster roster;
     M2LocalRoom room, advertised_links;
     uint8_t room_internal[M2_ROOM_ATTRIBUTE];
@@ -422,6 +424,7 @@ typedef struct {
     uint32_t room_flags;
     uint64_t signal_registration, room_message_ack;
     uint8_t room_message_relay[16];
+    GolfCameraLast camera;
     uint64_t game_lobby; /* the lobby id the game joined (GOLF_LOCAL_WORLD may map it to another world) */
 } M2LocalSession;
 
@@ -499,11 +502,35 @@ static void m2_lobby_deadline(M2LocalSession *session) {
     ++session->next_poll.tv_sec;
 }
 
-static int m2_lobby_due(const M2LocalSession *session) {
+static int m2_before(const struct timespec *a,const struct timespec *b) {
+    return a->tv_sec<b->tv_sec || (a->tv_sec==b->tv_sec && a->tv_nsec<b->tv_nsec);
+}
+static int m2_due(const struct timespec *deadline) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME,&now);
-    return now.tv_sec>session->next_poll.tv_sec ||
-           (now.tv_sec==session->next_poll.tv_sec && now.tv_nsec>=session->next_poll.tv_nsec);
+    return !m2_before(&now,deadline);
+}
+static int m2_lobby_due(const M2LocalSession *session) { return m2_due(&session->next_poll); }
+
+/* Messages from the others in the game room are fetched more often than the lobby. The game sends the
+ * camera of a player who lines up a shot twice a second and moves the watchers' picture between the last
+ * two it has: fetched once a second they came in pairs, and that picture jumped and then stood still.
+ * The game's own requests wait in the same thread and go first; while any wait, the lobby's second counts. */
+enum { M2_MESSAGES_MS=100 };
+static int m2_messages_due(const M2LocalSession *session) {
+    return session->room.id && m2_due(&session->next_messages);
+}
+static void m2_messages_deadline(M2LocalSession *session) {
+    clock_gettime(CLOCK_REALTIME,&session->next_messages);
+    session->next_messages.tv_nsec+=M2_MESSAGES_MS*1000000;
+    if (session->next_messages.tv_nsec>=1000000000) {
+        session->next_messages.tv_nsec-=1000000000;
+        ++session->next_messages.tv_sec;
+    }
+}
+static const struct timespec *m2_next_deadline(const M2LocalSession *session) {
+    return session->room.id && m2_before(&session->next_messages,&session->next_poll) ? &session->next_messages
+                                                                                      : &session->next_poll;
 }
 
 static int m2_roster_has(const M2LocalRoster *roster,uint16_t id) {
@@ -819,8 +846,9 @@ static void *m2_thread(void *unused) {
     for (;;) {
         pthread_mutex_lock(&m2_lock);
         while (!m2_count && !session.world) pthread_cond_wait(&m2_wake,&m2_lock);
-        while (!m2_count && session.world && session.generation==m2_generation && !m2_lobby_due(&session)) {
-            pthread_cond_timedwait(&m2_wake,&m2_lock,&session.next_poll);
+        while (!m2_count && session.world && session.generation==m2_generation && !m2_lobby_due(&session) &&
+               !m2_messages_due(&session)) {
+            pthread_cond_timedwait(&m2_wake,&m2_lock,m2_next_deadline(&session));
         }
         if (session.world && session.generation!=m2_generation) {
             pthread_mutex_unlock(&m2_lock);
@@ -829,7 +857,8 @@ static void *m2_thread(void *unused) {
         }
         if (session.world && (!m2_count || m2_lobby_due(&session))) {
             pthread_mutex_unlock(&m2_lock);
-            m2_lobby_poll(&session);
+            if (m2_lobby_due(&session)) m2_lobby_poll(&session);
+            else m2_room_messages_poll(&session);
             continue;
         }
         M2Event e=m2_queue[m2_head];
@@ -1537,6 +1566,7 @@ static void m2_room_clear(M2LocalSession *session,int notify) {
     session->room_flags=0;
     memset(session->room_message_relay,0,sizeof session->room_message_relay);
     session->room_message_ack=0;
+    session->camera.sender=0;
     m2_room_publish(session);
     if (notify) {
         /* 0xa7eab0 copies 32 bytes. 0xa81ebb reads error at +4 and cause at +0. */
@@ -1879,8 +1909,50 @@ static int m2_room_message_deliver(const M2LocalSession *session,uint16_t sender
     return 1;
 }
 
-static void m2_room_messages_poll(M2LocalSession *session) {
-    if (!session->room.id) return;
+/* The camera of a player who lines up a shot: 0x0a, then its length, kind and player, a counter, the turn's
+ * clock (30 a second), the camera and one byte of flags. It is sent every 15 ticks, but only when it has
+ * changed. After a standstill the watching game spreads the first step over 30 ticks (0x15cb7f), and the
+ * next message cuts that short after 15: half as fast for half a second, then a jump, at every movement.
+ * What the sender would have sent just before, had it not been standing still, is its last camera with a
+ * clock 15 ticks before the new one; handed over in between, the first step runs at its own speed.
+ * The game drops a camera equal to the one before (0xdf7680), so the copy differs in the last bit of one
+ * coordinate. The low six flags are signals for one time and leave the copy, as in the sender's own
+ * (0x15f0fb); flag 1 of a new camera is a cut, with nothing to spread. A copy keeps its old counter. */
+static int golf_camera_before(GolfCameraLast *last,uint16_t sender,const uint8_t *message,size_t size,
+                              uint64_t ms,uint8_t *before) {
+    if (size!=GOLF_CAMERA_BYTES || message[0]!=0x0a) return 0;
+    uint32_t was, is, clock;
+    memcpy(&was,last->bytes+9,4);
+    memcpy(&is,message+9,4);
+    int due=last->sender==sender && !memcmp(last->bytes,message,5) && !(message[0x61]&1) &&
+            was<0x7fffffff && is<0x7fffffff && is>was+GOLF_CAMERA_STEP;
+    if (due) {
+        /* Both from one stroke: the time between them fits their clocks. */
+        const uint64_t ticks=(uint64_t)(is-was)*100/3, passed=ms-last->ms;
+        due=passed+1500>ticks && passed<ticks+1500;
+    }
+    if (due) {
+        memcpy(before,last->bytes,GOLF_CAMERA_BYTES);
+        clock=is-GOLF_CAMERA_STEP;
+        memcpy(before+9,&clock,4);
+        before[0x61]&=0xc0;
+        due=0;
+        for (int at=13;at<25 && !due;at+=4) {
+            uint32_t bits;
+            memcpy(&bits,before+at,4);
+            if (!(bits&0x7f800000)) continue; /* 0 stays 0 for the game */
+            bits^=1;
+            memcpy(before+at,&bits,4);
+            due=1;
+        }
+    }
+    memcpy(last->bytes,message,GOLF_CAMERA_BYTES);
+    last->sender=sender;
+    last->ms=ms;
+    return due;
+}
+
+static void m2_room_messages_fetch(M2LocalSession *session) {
     pthread_mutex_lock(&m2_lock);
     const int active=m2_room_message_cb && m2_ctx==session->ctx && m2_generation==session->generation;
     const uint64_t registration=m2_room_message_registration;
@@ -1908,11 +1980,22 @@ static void m2_room_messages_poll(M2LocalSession *session) {
     if (offset!=length) return;
     for (uint16_t i=0;i<count;++i) {
         const uint8_t *row=rows[i];
-        const uint16_t sender=m2_room_u16(row+8);
-        if (!m2_room_find(&session->room,sender) ||
-            !m2_room_message_deliver(session,sender,row+14,m2_room_u16(row+12),registration)) break;
+        const uint16_t sender=m2_room_u16(row+8), size=m2_room_u16(row+12);
+        if (!m2_room_find(&session->room,sender)) break;
+        struct timespec now;
+        uint8_t before[GOLF_CAMERA_BYTES];
+        clock_gettime(CLOCK_MONOTONIC,&now);
+        if (golf_camera_before(&session->camera,sender,row+14,size,
+                               (uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000,before) &&
+            !m2_room_message_deliver(session,sender,before,sizeof before,registration)) break;
+        if (!m2_room_message_deliver(session,sender,row+14,size,registration)) break;
         session->room_message_ack=m2_room_u64(row);
     }
+}
+
+static void m2_room_messages_poll(M2LocalSession *session) {
+    m2_messages_deadline(session);
+    if (session->room.id) m2_room_messages_fetch(session);
 }
 
 static void m2_room_message_complete(M2LocalSession *session,M2Event *event) {
@@ -2278,6 +2361,7 @@ static uint64_t golf_rudp_epoch, golf_rudp_revision, golf_rudp_upload, golf_rudp
 static uint32_t golf_rudp_next_id;
 static uint8_t golf_rudp_pending[GOLF_PEER_REQUEST_MAX];
 static size_t golf_rudp_pending_size, golf_rudp_peer_cursor;
+static int golf_rudp_pending_split; /* each player's part of the upload goes by itself */
 static int golf_rudp_up, golf_rudp_io, golf_rudp_relay_ready;
 static int32_t golf_rudp_callback_id;
 static _Thread_local int golf_rudp_in_callback;
@@ -2434,6 +2518,7 @@ static void golf_rudp_reset_transport(void) {
     ++golf_rudp_epoch;
     golf_rudp_upload=golf_rudp_ack=0;
     golf_rudp_pending_size=0;
+    golf_rudp_pending_split=0;
     memset(golf_rudp_peers,0,sizeof golf_rudp_peers);
     golf_rudp_queue_clear(&golf_rudp_tx,0);
     golf_rudp_queue_clear(&golf_rudp_rx,0);
@@ -2641,18 +2726,76 @@ static void golf_rudp_receive(GolfRudpIncoming incoming[GOLF_RUDP_BATCH],uint16_
     }
 }
 
+/* The size of the upload's packet at an offset and whom it is for; 0 at the end. */
+static size_t golf_rudp_pending_packet(size_t offset,uint16_t *peer) {
+    const size_t head=golf_rudp_pending[1] ? 8 : 0;
+    uint16_t length;
+    if (offset>=golf_rudp_pending_size) return 0;
+    memcpy(peer,golf_rudp_pending+offset+head,2);
+    memcpy(&length,golf_rudp_pending+offset+head+6,2);
+    return head+8+length;
+}
+
+/* Where the part that goes next ends: the whole upload, or one player's packets once it is split. */
+static size_t golf_rudp_pending_part(uint16_t *count) {
+    size_t end=GOLF_PEER_REQUEST_MIN, step;
+    uint16_t first=0, peer=0;
+    *count=0;
+    while ((step=golf_rudp_pending_packet(end,&peer))) {
+        if (!*count) first=peer;
+        else if (golf_rudp_pending_split && peer!=first) break;
+        ++*count;
+        end+=step;
+    }
+    return end;
+}
+
+static void golf_rudp_pending_done(void) {
+    uint16_t count;
+    const size_t end=golf_rudp_pending_part(&count), rest=golf_rudp_pending_size-end;
+    memmove(golf_rudp_pending+GOLF_PEER_REQUEST_MIN,golf_rudp_pending+end,rest);
+    golf_rudp_pending_size=rest ? GOLF_PEER_REQUEST_MIN+rest : 0;
+    if (!rest) golf_rudp_pending_split=0;
+}
+
+/* The server refuses an upload whole when one of its players has left. The others' packets must not be
+ * lost with it: the upload is sorted by player, and from then on each part goes by itself. */
+static int golf_rudp_split_pending(void) {
+    static uint8_t sorted[GOLF_PEER_REQUEST_MAX];
+    uint16_t players[M2_LOCAL_CAPACITY], peer=0;
+    size_t count=0, length=GOLF_PEER_REQUEST_MIN, step;
+    if (golf_rudp_pending_split) return 0;
+    for (size_t offset=GOLF_PEER_REQUEST_MIN;(step=golf_rudp_pending_packet(offset,&peer));offset+=step) {
+        size_t i=0;
+        while (i<count && players[i]!=peer) ++i;
+        if (i<count) continue;
+        if (count==M2_LOCAL_CAPACITY) return 0;
+        players[count++]=peer;
+    }
+    if (count<2) return 0;
+    for (size_t i=0;i<count;++i)
+        for (size_t offset=GOLF_PEER_REQUEST_MIN;(step=golf_rudp_pending_packet(offset,&peer));offset+=step) {
+            if (peer!=players[i]) continue;
+            memcpy(sorted+length,golf_rudp_pending+offset,step);
+            length+=step;
+        }
+    memcpy(golf_rudp_pending+GOLF_PEER_REQUEST_MIN,sorted+GOLF_PEER_REQUEST_MIN,length-GOLF_PEER_REQUEST_MIN);
+    golf_rudp_pending_split=1;
+    return 1;
+}
+
+/* One upload carries what waits for all players. One player at a time, it took a round trip for each:
+ * with two others in the room a guest's packets were written faster than they could leave. */
 static void golf_rudp_prepare_upload(void) {
     if (golf_rudp_pending_size) return;
-    uint16_t count=0, member=0;
+    uint16_t count=0;
     size_t length=GOLF_PEER_REQUEST_MIN;
     while (golf_rudp_tx.head && count<GOLF_RUDP_BATCH) {
         RudpPacket *packet=golf_rudp_tx.head;
-        if (count && packet->peer!=member) break;
         const GolfRudpContext *context=golf_rudp_context(packet->context);
         const GolfRudpPeer *peer=golf_rudp_peer(packet->peer,0);
         if (context && !context->dead && golf_rudp_socket_live(context) && peer &&
             (!golf_rudp_scope || (packet->incarnation && packet->incarnation==peer->incarnation))) {
-            member=packet->peer;
             ++count;
             if (golf_rudp_scope) {
                 memcpy(golf_rudp_pending+length,&packet->incarnation,8);
@@ -2670,10 +2813,7 @@ static void golf_rudp_prepare_upload(void) {
     if (!count) return;
     golf_rudp_pending[0]=golf_rudp_world;
     golf_rudp_pending[1]=golf_rudp_scope!=0;
-    memcpy(golf_rudp_pending+2,&count,2);
     memcpy(golf_rudp_pending+4,golf_rudp_relay,16);
-    const uint64_t sequence=golf_rudp_upload+1;
-    memcpy(golf_rudp_pending+20,&sequence,8);
     golf_rudp_pending_size=length;
 }
 
@@ -2684,8 +2824,12 @@ static int golf_rudp_packets(uint8_t response[GOLF_PEER_RESPONSE_MAX],int poll_o
     size_t length=0, request_size=GOLF_PEER_REQUEST_MIN;
     const int upload=!poll_only && golf_rudp_pending_size;
     if (upload) {
-        request_size=golf_rudp_pending_size;
+        uint16_t count;
+        const uint64_t sequence=golf_rudp_upload+1;
+        request_size=golf_rudp_pending_part(&count);
         memcpy(request,golf_rudp_pending,request_size);
+        memcpy(request+2,&count,2);
+        memcpy(request+20,&sequence,8);
     } else {
         memset(request,0,GOLF_PEER_REQUEST_MIN);
         request[0]=golf_rudp_world;
@@ -2708,13 +2852,13 @@ static int golf_rudp_packets(uint8_t response[GOLF_PEER_RESPONSE_MAX],int poll_o
         if (accepted<golf_rudp_upload || accepted>pending_sequence || (upload && accepted!=pending_sequence))
             return upload;
         if (golf_rudp_pending_size && accepted==pending_sequence) {
-            golf_rudp_pending_size=0;
+            golf_rudp_pending_done();
             golf_rudp_upload=accepted;
         }
         golf_rudp_receive(incoming,count);
     } else if (upload && status==404) {
         /* The server acknowledges an accepted duplicate even after the recipient leaves. */
-        golf_rudp_pending_size=0;
+        if (!golf_rudp_split_pending()) golf_rudp_pending_done();
     }
     if (status==404) golf_rudp_relay_ready=0;
     /* An empty exchange on the next tick can read and ACK while uploads back up. */
