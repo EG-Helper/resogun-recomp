@@ -566,6 +566,11 @@ private:
     VAddr pending_min = ~VAddr{0}, pending_max = 0; ///< bounds of pending_writes
     u32 pending_checks = 0;
     float sampler_lod_bias = 0.0f; ///< resogun: extra bias of this draw's samplers
+    /// resogun: this draw makes numbers the game reads back, one to a texel: the maps of ground classes and
+    /// heights. They decide where a ball lies, so nothing the player can set may reach these draws: no
+    /// texture pack, filtering or texture detail option, and none of them is left out. The pictures the
+    /// game reads back too (small portraits, the ground's colours) have more channels and are like others.
+    bool play_data = false;
     bool PendingWriteOverlaps(VAddr address, u64 size);
     /// Stage B: the ring bindings of the stages of the packet being recorded.
     struct RingStage {

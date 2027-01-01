@@ -263,9 +263,18 @@ public:
 
     /// Retrieves the sampler that matches the provided S# descriptor.
     /// extra_lod_bias: resogun, added to the S#'s bias (reduced scene rendering).
+    /// as_game: resogun, without the player's filtering and texture detail options.
     [[nodiscard]] vk::Sampler GetSampler(const AmdGpu::Sampler& sampler,
                                          AmdGpu::BorderColorBuffer border_color_base,
-                                         bool is_depth, float extra_lod_bias = 0.0f);
+                                         bool is_depth, float extra_lod_bias = 0.0f,
+                                         bool as_game = false);
+
+    /// resogun: whether what is drawn into this render target is copied back to the game's memory
+    /// (FindRenderTarget): the game reads it, or may.
+    [[nodiscard]] bool IsReadBack(const Image& image) const {
+        return readback_linear_images &&
+               (!image.info.props.is_tiled || image.info.size.width <= 8);
+    }
 
     /// Retrieves the image with the specified id.
     Image* TryGetImage(ImageId id, u64 uid) {

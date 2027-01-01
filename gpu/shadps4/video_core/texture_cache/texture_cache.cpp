@@ -1582,7 +1582,7 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc, Vi
 ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& desc) {
     Image& image = slot_images[image_id];
     image.MarkGpuModified();
-    if (readback_linear_images && (!image.info.props.is_tiled || image.info.size.width <= 8)) {
+    if (IsReadBack(image)) {
         std::unique_lock lk{download_images_mutex};
         download_images.emplace(image_id);
     }
@@ -1748,12 +1748,13 @@ void TextureCache::RefreshImage(Image& image) {
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
                                      AmdGpu::BorderColorBuffer border_color_base,
-                                     const bool is_depth, float extra_lod_bias) {
+                                     const bool is_depth, float extra_lod_bias, bool as_game) {
     // Compare and plain uses of one S# need separate samplers; so do extra LOD biases.
     // resogun: the texture LOD bias and anisotropy options are part of the key, so a change of
     // either makes new samplers (the old ones age out).
-    if (!is_depth) extra_lod_bias += ResogunSettings::TextureLodBias();
-    const u32 aniso_override = u32(ResogunSettings::Get().anisotropy.load(std::memory_order_relaxed));
+    if (!is_depth && !as_game) extra_lod_bias += ResogunSettings::TextureLodBias();
+    const u32 aniso_override =
+        as_game ? 0 : u32(ResogunSettings::Get().anisotropy.load(std::memory_order_relaxed));
     const u64 hash = HashCombine(HashCombine(HashCombine(XXH3_64bits(&sampler, sizeof(sampler)), is_depth),
                                              u64(std::bit_cast<u32>(extra_lod_bias))),
                                  u64(aniso_override));

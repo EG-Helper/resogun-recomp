@@ -4,6 +4,7 @@
  * --any-build). */
 #include "runtime.h"
 #include "runtime_early.h"
+#include "sha1.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -996,6 +997,76 @@ int runtime_game_golf_early(unsigned char *image) {
     site[0]=0xff; site[1]=0x25; memset(site+2,0,4); memcpy(site+6,&to,8); /* jmp [rip]: golf_present */
     memset(site+14,0x90,6);
     puts("Shot bar: its pictures are sent in the round that made them (settings.ini responsive_shot_bar)");
+    return 1;
+}
+
+/* Everybody's Golf 1.17: while a course loads the GPU draws maps of its ground, one of all of it, one of the
+ * holes and one of each green, and the game keeps a height and a class for every cell. They decide where a
+ * ball lies and what is out of bounds, and in an online room each PC draws its own. The log gets a line for
+ * each load, so two players can see whether they had the same ones: the course's number and the starts of two
+ * SHA-1 sums, over the classes of all maps and over their heights. The classes must be equal. The heights
+ * differ in the last digit of a few cells even between two starts on one PC. The load (0xd13750) has all
+ * maps at 0xd1f7cb, where the ways with and without a ninth green meet, so nothing there counts on a
+ * register a call may change. A stub calls golf_maps with the maps' owner (r15) and the course's number
+ * ([rsp+0x5c]). */
+#define GOLF_MAPS 0xd1f7cbu
+static char golf_maps_line[96];
+
+/* The sums of the maps of `owner` (+0x48 all of the ground, +0x38 the holes, +0x40 the greens, 0x48 bytes
+ * each); how many there are. A map: +0x28 its origin and, behind it, its numbers of cells, +0x30 the heights
+ * (half floats), +0x38 the classes (bytes). */
+static int golf_maps_sum(const unsigned char *owner,unsigned char kinds[20],unsigned char levels[20]) {
+    const unsigned char *all,*holes,*greens;
+    memcpy(&all,owner+0x48,8); memcpy(&holes,owner+0x38,8); memcpy(&greens,owner+0x40,8);
+    int count=0;
+    Sha1 kind,level;
+    sha1_start(&kind); sha1_start(&level);
+    for (int i=0;i<11;++i) {
+        const unsigned char *map=i==0 ? all : i==1 ? holes : greens ? greens+0x48*(i-2) : NULL,*grid,*heights,*classes;
+        if (!map) continue;
+        memcpy(&grid,map+0x28,8); memcpy(&heights,map+0x30,8); memcpy(&classes,map+0x38,8);
+        if (!grid || !heights || !classes) continue; /* a course without that green */
+        int32_t cells[2];
+        memcpy(cells,grid+12,8);
+        if (cells[0]<=0 || cells[1]<=0 || (int64_t)cells[0]*cells[1]>1<<24) continue;
+        sha1_add(&level,heights,(size_t)cells[0]*(size_t)cells[1]*2);
+        sha1_add(&kind,classes,(size_t)cells[0]*(size_t)cells[1]);
+        ++count;
+    }
+    sha1_end(&kind,kinds); sha1_end(&level,levels);
+    return count;
+}
+
+static ABI void golf_maps(const unsigned char *owner,int course) {
+    unsigned char kind[20],level[20];
+    const int count=golf_maps_sum(owner,kind,level);
+    snprintf(golf_maps_line,sizeof golf_maps_line,"Course %d: %d ground maps, classes %02x%02x%02x%02x, heights %02x%02x%02x%02x",course,count,
+             kind[0],kind[1],kind[2],kind[3],level[0],level[1],level[2],level[3]);
+    puts(golf_maps_line);
+}
+
+int runtime_game_golf_ground_maps(unsigned char *image) {
+    static const unsigned char at[17]={0x4c,0x89,0xe0,                       /* mov rax, r12 */
+                                       0xc6,0x80,0xc8,0xbd,0xff,0xff,0x00,   /* mov byte [rax-0x4238], 0 */
+                                       0x49,0x83,0x7f,0x50,0x00,             /* cmp qword [r15+0x50], 0 */
+                                       0x74,0x29};                           /* je 0xd1f805 */
+    if (!clock_foreign) return 0;
+    unsigned char *site=image+GOLF_MAPS;
+    if (memcmp(site,at,sizeof at)) {
+        puts("Ground maps: the course load is not where eboot 1.17 has it; no checksum in the log");
+        return 0;
+    }
+    unsigned char *stub=runtime_low_map(4096,PROT_READ|PROT_WRITE|PROT_EXEC),*p=stub;
+    if (!stub) return 0;
+    static const unsigned char arguments[]={0x4c,0x89,0xff,                  /* mov rdi, r15 */
+                                            0x8b,0x74,0x24,0x5c};            /* mov esi, [rsp+0x5c] */
+    const uint64_t call=(uint64_t)(uintptr_t)golf_maps,back=(uint64_t)(uintptr_t)(site+15),to=(uint64_t)(uintptr_t)stub;
+    memcpy(p,arguments,sizeof arguments); p+=sizeof arguments;
+    *p++=0x48; *p++=0xb8; memcpy(p,&call,8); p+=8; *p++=0xff; *p++=0xd0;     /* mov rax, golf_maps; call rax */
+    memcpy(p,at,15); p+=15;                                                  /* what the jump replaces */
+    *p++=0xff; *p++=0x25; memset(p,0,4); p+=4; memcpy(p,&back,8);            /* jmp [rip]: back, to the je */
+    site[0]=0xff; site[1]=0x25; memset(site+2,0,4); memcpy(site+6,&to,8);    /* jmp [rip]: the stub */
+    site[14]=0x90;
     return 1;
 }
 

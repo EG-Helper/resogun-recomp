@@ -78,6 +78,8 @@ int runtime_game_golf_collab(unsigned char *image);
  * patches above. runtime_game_golf_wind_room gives the room the game is in (0: none). */
 int runtime_game_golf_room_wind(unsigned char *image);
 int runtime_game_golf_early(unsigned char *image);
+/* A log line for each course load: checksums of the ground maps that decide play (runtime_game.c). */
+int runtime_game_golf_ground_maps(unsigned char *image);
 void runtime_game_golf_wind_room(uint64_t room);
 /* The tie-in parts runtime_game_golf_collab grants (savedataIDs). */
 const uint16_t *runtime_game_golf_collab_list(size_t *count);
