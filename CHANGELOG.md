@@ -34,6 +34,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - Online: the picture is much steadier while you watch another player line up a shot. The game sends their camera twice a second, but this port picked it up only once a second; now it looks ten times a second. Each movement also starts at its own speed: before, the camera crept for half a second and then snapped ahead. Small hesitations are left when a message arrives late. The PC that watches needs this version; the others may have an older one
 - Online, with three or more players: what a guest's PC sends to the others no longer piles up. Each upload carried packets for one player only, so with several players the rest had to wait longer and longer. Every guest needs this version for their own packets
 - Fixed flat black pieces flashing on the ground at 60 FPS, seen on a GeForce GTX 1070 when the game ran below 60 pictures a second: the game changed the camera for the second of two pictures while this port was still reading the first one
+- AMD graphics cards: the right and lower edge of some textures' smaller versions, drawn on things far away or seen at a flat angle, could hold leftovers of other pictures, because AMD's driver skipped them. They are loaded whole now. Found by comparing the card's memory with the game's, never seen on screen; NVIDIA cards did not have it
 
 ## v0.1.14
 
