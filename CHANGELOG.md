@@ -35,6 +35,7 @@ text as a break. Sections from v0.15 down are from the Resogun runner this port 
 - Online, with three or more players: what a guest's PC sends to the others no longer piles up. Each upload carried packets for one player only, so with several players the rest had to wait longer and longer. Every guest needs this version for their own packets
 - Fixed flat black pieces flashing on the ground at 60 FPS, seen on a GeForce GTX 1070 when the game ran below 60 pictures a second: the game changed the camera for the second of two pictures while this port was still reading the first one
 - Fixed a crash that could come while a course loads or some minutes later. The game waits at most one second for the graphics card to finish the maps of the ground (height, and where fairway, rough and bunkers are) and then went on even if they were not done, so they landed in memory already used for something else, and the lie of the ball could be wrong for the rest of the nine. It now waits until they are there. Most likely on slower PCs and while shaders are still being made; in v0.1.14 too
+- AMD graphics cards: the right and lower edge of some textures' smaller versions, drawn on things far away or seen at a flat angle, could hold leftovers of other pictures, because AMD's driver skipped them. They are loaded whole now. Found by comparing the card's memory with the game's, never seen on screen; NVIDIA cards did not have it
 
 ## v0.1.14
 

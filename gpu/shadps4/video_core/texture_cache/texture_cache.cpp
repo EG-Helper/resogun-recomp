@@ -25,6 +25,7 @@
 #include "video_core/renderer_vulkan/vk_wait_diagnostics.h"
 #include "video_core/texture_cache/aliasing.h"
 #include "video_core/texture_cache/host_compatibility.h"
+#include "video_core/texture_cache/layer_copies.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include <vulkan/vulkan_format_traits.hpp>
 #include "video_core/texture_cache/tile_manager.h"
@@ -1729,6 +1730,11 @@ void TextureCache::RefreshImage(Image& image) {
     if (image_copies.empty()) {
         image.flags &= ~ImageFlagBits::Dirty;
         return;
+    }
+    // resogun: AMD's driver leaves the edge of small levels out otherwise (layer_copies.h).
+    if (image.info.props.is_block && num_layers > 1 &&
+        instance.GetDriverID() == vk::DriverId::eAmdProprietary) {
+        SplitPartBlockLayers(image_copies, image.info.num_bits / 8);
     }
     LogImage(ResogunFlashLog::Kind::ImageLoaded, image);
     scheduler.EndRendering();
