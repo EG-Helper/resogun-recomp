@@ -36,6 +36,8 @@
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
 
+#include <vulkan/vulkan_format_traits.hpp>
+
 extern "C" void runtime_memory_read_backing(uintptr_t address, void* data, uint64_t size);
 
 namespace Vulkan {
@@ -254,6 +256,7 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
 
     const bool skip_cb_binding =
         regs.color_control.mode == AmdGpu::ColorControl::OperationMode::Disable;
+    play_data = false;
     for (s32 cb = 0; cb < std::bit_width(key.mrt_mask); ++cb) {
         auto& [image_id, desc] = cb_descs[cb];
         const auto& col_buf = regs.color_buffers[cb];
@@ -269,6 +272,8 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
             col_buf, hint));
         auto& image = texture_cache.GetImage(image_id);
         image.binding.is_target = 1u;
+        play_data |= texture_cache.IsReadBack(image) &&
+                     vk::componentCount(image.info.pixel_format) == 1;
     }
 
     if (GetEffectiveDepthStencilState(regs).needs_attachment) {
@@ -1064,6 +1069,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     bind_prepared = used_prepared;
 
     PrepareRenderState(pipeline);
+    may_skip &= !play_data;
     const PreparedDraw* draw_prepared = bind_prepared;
     // resogun: vertex and index buffers are resolved while the helper binds textures (their
     // commands are recorded after BeginRendering, as before).
@@ -1845,6 +1851,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     draw_camera.valid = false;
     image_infos.clear();
     sampler_lod_bias = 0.0f;
+    play_data &= !pipeline->IsCompute(); // PrepareRenderState sets it for the draw that follows
 
     bool uses_dma = false;
 
@@ -2728,7 +2735,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
             // resogun: texture packs (texture_pack.h) swap in their own image, always readable.
             const vk::ImageView replacement =
-                is_storage || binding.force_general || binding.is_target
+                is_storage || binding.force_general || binding.is_target || play_data
                     ? vk::ImageView{}
                     : texture_cache.ReplacementView(image, image_view);
             image_infos.emplace_back(VK_NULL_HANDLE,
@@ -2741,7 +2748,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                            replacement ? image.replacement_key : 0};
                 set_ok = !is_storage && !binding.force_general && !binding.is_target;
                 // A replacement still loading: bind this set again until it is in.
-                set_ok &= !(image.replacement_key && !replacement);
+                set_ok &= !(image.replacement_key && !replacement) || play_data;
             }
         }
     }
@@ -2783,7 +2790,8 @@ void Rasterizer::BindSamplers(const Shader::Info& stage, const PreparedStage* pr
         auto ssharp =
             prepared ? prepared->sampler_sharps[sampler_index] : sampler.GetSharp(stage);
         const auto vk_sampler = texture_cache.GetSampler(
-            ssharp, Regs().ta_bc_base, sampler.is_depth, sampler.is_depth ? 0.0f : sampler_lod_bias);
+            ssharp, Regs().ta_bc_base, sampler.is_depth, sampler.is_depth ? 0.0f : sampler_lod_bias,
+            play_data);
         image_infos.emplace_back(vk_sampler, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         auto& set_write = set_writes[write_index++];
         set_write.dstSet = VK_NULL_HANDLE;
@@ -2832,8 +2840,9 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
             return false;
         }
     }
+    // A set kept for a visible draw may hold views of a texture pack: apart from those for play_data.
     u64 key = XXH3_64bits_withSeed(prepared->image_hashes, count * sizeof(u64),
-                                   reinterpret_cast<u64>(&stage));
+                                   reinterpret_cast<u64>(&stage) + u64(play_data));
     key |= 1; // 0 marks an empty slot
     auto& set = texture_sets[key % texture_sets.size()];
     slot = &set;

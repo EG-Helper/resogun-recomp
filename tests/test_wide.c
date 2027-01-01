@@ -388,8 +388,77 @@ static void second_send(void) {
     clock_foreign=foreign;
 }
 
+/* The ground maps' checksum: the parts it is made of, and the stub on a stand-in for the course load. */
+static void ground_maps(void) {
+    unsigned char out[20], text[200];
+    Sha1 sum;
+    sha1_start(&sum); sha1_add(&sum, "abc", 3); sha1_end(&sum, out);
+    assert(!memcmp(out, "\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d", 20));
+    for (size_t i = 0; i < sizeof text; ++i) text[i] = (unsigned char)(i * 7);
+    for (size_t size = 0; size <= sizeof text; ++size) { /* in one piece and in three */
+        unsigned char whole[20];
+        sha1_start(&sum); sha1_add(&sum, text, size); sha1_end(&sum, whole);
+        sha1_start(&sum); sha1_add(&sum, text, size / 3); sha1_add(&sum, text + size / 3, size / 2);
+        sha1_add(&sum, text + size / 3 + size / 2, size - size / 3 - size / 2); sha1_end(&sum, out);
+        assert(!memcmp(out, whole, 20));
+    }
+
+    static unsigned char owner[0x60], maps[11][0x48], heights[11][24], classes[11][12], grids[11][20];
+    static const int32_t cells[2] = {4, 3};
+    Sha1 kinds, levels;
+    sha1_start(&kinds); sha1_start(&levels);
+    for (int i = 0; i < 11; ++i) {
+        const unsigned char *grid = grids[i], *height = heights[i], *kind = classes[i];
+        for (int j = 0; j < 24; ++j) heights[i][j] = (unsigned char)(i * 24 + j);
+        for (int j = 0; j < 12; ++j) classes[i][j] = (unsigned char)(i + j);
+        memcpy(grids[i] + 12, cells, 8);
+        if (i == 5) continue; /* the course has no fourth green */
+        memcpy(maps[i] + 0x28, &grid, 8); memcpy(maps[i] + 0x30, &height, 8); memcpy(maps[i] + 0x38, &kind, 8);
+        sha1_add(&levels, height, 24); sha1_add(&kinds, kind, 12);
+    }
+    const unsigned char *all = maps[0], *holes = maps[1], *greens = maps[2];
+    memcpy(owner + 0x48, &all, 8); memcpy(owner + 0x38, &holes, 8); memcpy(owner + 0x40, &greens, 8);
+    unsigned char want[20], level[20], levels_now[20];
+    sha1_end(&kinds, want); sha1_end(&levels, level);
+    assert(golf_maps_sum(owner, out, levels_now) == 10 && !memcmp(out, want, 20) && !memcmp(levels_now, level, 20));
+    classes[7][3] ^= 1; /* one cell */
+    assert(golf_maps_sum(owner, out, levels_now) == 10 && memcmp(out, want, 4) && !memcmp(levels_now, level, 20));
+    classes[7][3] ^= 1;
+
+    unsigned char *image = runtime_low_map(0xd20000, 0);
+    assert(image);
+    clock_foreign = 1;
+    assert(!runtime_game_golf_ground_maps(image)); /* another program */
+    static const unsigned char before[] = {
+        0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x54, 0x48, 0x83, 0xec, 0x60, /* its frame */
+        0x49, 0x89, 0xff, 0x49, 0x89, 0xf4, 0x89, 0x54, 0x24, 0x5c},            /* r15, r12, [rsp+0x5c] */
+        load[] = {0x4c, 0x89, 0xe0, 0xc6, 0x80, 0xc8, 0xbd, 0xff, 0xff, 0x00, 0x49, 0x83, 0x7f, 0x50, 0x00, 0x74, 0x29},
+        with[] = {0xb8, 1, 0, 0, 0, 0xeb, 0x27}, without[] = {0xb8, 2, 0, 0, 0}, /* eax: how the je went */
+        after[] = {0x48, 0x83, 0xc4, 0x60, 0x41, 0x5c, 0x41, 0x5f, 0x5d, 0xc3};
+    unsigned char *site = image + GOLF_MAPS;
+    memcpy(site - sizeof before, before, sizeof before);
+    memcpy(site, load, sizeof load);
+    memcpy(site + 17, with, sizeof with);
+    memcpy(site + 17 + 0x29, without, sizeof without);
+    memcpy(site + 17 + 0x29 + 5, after, sizeof after);
+    assert(runtime_game_golf_ground_maps(image));
+    static unsigned char scratch[0x4240];
+    ABI int (*run)(unsigned char *, unsigned char *, int);
+    unsigned char *entry = site - sizeof before;
+    memcpy(&run, &entry, sizeof run);
+    scratch[8] = 9;
+    char line[96];
+    snprintf(line, sizeof line, "Course 7: 10 ground maps, classes %02x%02x%02x%02x, heights %02x%02x%02x%02x", want[0], want[1],
+             want[2], want[3], level[0], level[1], level[2], level[3]);
+    assert(run(owner, scratch + 0x4240, 7) == 2 && !scratch[8] && !strcmp(golf_maps_line, line));
+    owner[0x50] = 1;
+    assert(run(owner, scratch + 0x4240, 3) == 1 && !strncmp(golf_maps_line, "Course 3: ", 10));
+    clock_foreign = 0;
+}
+
 int main(void) {
     second_send();
+    ground_maps();
     shot_bar();
     shot_bar_option();
     test_unlock();
