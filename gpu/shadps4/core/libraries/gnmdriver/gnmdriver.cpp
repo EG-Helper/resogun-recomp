@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "game_places.h" // resogun
 #include "gnm_error.h"
 #include "gnmdriver.h"
 
@@ -276,9 +277,61 @@ int PS4_SYSV_ABI sceGnmDebuggerWriteSqIndirectRegister() {
     return ORBIS_GNM_ERROR_FAILURE;
 }
 
-int PS4_SYSV_ABI sceGnmDebugHardwareStatus() {
-    LOG_ERROR(Lib_GnmDriver, "(STUBBED) called");
+/// resogun: the end of the calling thread's stack, or null where it is not looked for.
+static const u64* EndOfStack() {
+#ifdef _WIN32
+    ULONG_PTR low = 0, high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    return reinterpret_cast<const u64*>(high);
+#else
+    return nullptr;
+#endif
+}
+
+// resogun: Everybody's Golf waits one second at most for the mark behind what it has drawn. Then it
+// calls this, and nowhere else, and goes on as if all were done. On the console the GPU hangs then.
+// Here a drawing can take longer (shaders are made, frame generation comes on, the window changes
+// its size, a slow PC). For a map of the ground that can do harm: the game takes its table of the
+// ground from a picture that is not finished, and it gives the picture's memory back and uses it
+// again before the picture has landed there. So this returns when all that was handed over has
+// landed. RESOGUN_WAIT_LANDED=0: at once, as before, for a test.
+static int PS4_SYSV_ABI HoldTheGame(const u64* entry, const u64* frame) {
+    static const bool holds = [] {
+        const char* env = std::getenv("RESOGUN_WAIT_LANDED");
+        return !(env && env[0] == '0');
+    }();
+    constexpr std::chrono::seconds Limit{30};
+    const std::string places = PlacesInGame(entry, frame, EndOfStack());
+    const auto begin = std::chrono::steady_clock::now();
+    const char* what = "it was not held (RESOGUN_WAIT_LANDED=0)";
+    bool complete = false;
+    if (holds) {
+        switch (liverpool->HoldUntilLanded(Limit)) {
+        case AmdGpu::SentWork::Held::Landed:
+            what = "it was held until all was drawn";
+            complete = true;
+            break;
+        case AmdGpu::SentWork::Held::ListsLate:
+            what = "it was held, but not all was drawn in time";
+            break;
+        case AmdGpu::SentWork::Held::LandingLate:
+            what = "it was held and all was drawn, but not all of it came back in time";
+            break;
+        case AmdGpu::SentWork::Held::StillBehind:
+            what = "it was not held again, the GPU is still behind since the last time";
+            break;
+        }
+    }
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - begin);
+    std::printf("The game waited a second for the GPU and wanted to go on without it: %s%s (%lld ms, at %s)\n", what,
+                complete ? ", what it reads of it is complete, ground maps too"
+                         : ": a ground map can be incomplete until the course is loaded again",
+                static_cast<long long>(took.count()), places.c_str());
     return ORBIS_OK;
+}
+__attribute__((naked)) int PS4_SYSV_ABI sceGnmDebugHardwareStatus() {
+    GO_ON_WITH_CALLER(HoldTheGame);
 }
 
 s32 PS4_SYSV_ABI sceGnmDeleteEqEvent(OrbisKernelEqueue eq, u64 id) {

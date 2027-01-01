@@ -248,6 +248,7 @@ void Liverpool::Process(std::stop_token stoken) {
 
                 std::scoped_lock lock{queue.m_access};
                 queue.submits.pop();
+                sent_work.Read(curr_qid);
 
                 --num_submits;
                 std::scoped_lock lock2{submit_mutex};
@@ -279,6 +280,7 @@ void Liverpool::Process(std::stop_token stoken) {
             std::scoped_lock lk{submit_mutex};
             if (num_submits == 0) {
                 work_retired = true;
+                sent_work.CaughtUp();
             }
         }
         Platform::IrqC::Instance()->Signal(Platform::InterruptId::GpuIdle);
@@ -1839,6 +1841,7 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
         }
         auto task = ProcessGraphics(dcb, ccb, seq, std::move(dcb_snap), std::move(ccb_snap));
         queue.submits.emplace(task.handle);
+        sent_work.Sent(GfxQueueId);
     }
 
     std::scoped_lock lk{submit_mutex};
@@ -1856,6 +1859,7 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
     {
         std::scoped_lock lock{queue.m_access};
         queue.submits.emplace(task.handle);
+        sent_work.Sent(gnm_vqid);
     }
 
     std::scoped_lock lk{submit_mutex};
@@ -1863,6 +1867,19 @@ void Liverpool::SubmitAsc(u32 gnm_vqid, std::span<const u32> acb) {
     ++num_submits;
     work_retired = false;
     submit_cv.notify_one();
+}
+
+SentWork::Held Liverpool::HoldUntilLanded(std::chrono::milliseconds limit) {
+    return sent_work.Hold(
+        limit, [this](auto command) { SendCommand(std::move(command)); },
+        [this] {
+            if (rasterizer) {
+                rasterizer->ProcessDownloadImages(); // those drawn after the last mark
+                rasterizer->WaitDeferredSignals();
+                rasterizer->Finish();
+                rasterizer->ProcessDownloadImages(); // what the GPU has finished is written first of all
+            }
+        });
 }
 
 // resogun: a game may rebuild a compute command buffer in place as soon as sceGnmDingDong
