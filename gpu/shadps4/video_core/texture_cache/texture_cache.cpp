@@ -764,10 +764,18 @@ void TextureCache::InvalidateAlias(Image& image) {
 }
 
 void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
-    // resogun: the image is still tracked, so its memory is what was uploaded. Hashed on
-    // every fault: a hash kept from an earlier one goes stale after a CpuDirty upload.
-    const u8* addr = std::bit_cast<u8*>(image.info.guest_address);
-    image.hash = XXH3_64bits(addr, image.info.guest_size);
+    // resogun: at the first write beside the image since it was last brought up to date, its memory
+    // still is what was uploaded. At a later one, with the check pending, it may not be: the page was
+    // open in between, and another image on it can have closed it again. A hash taken then is of
+    // what the game has written into the image since, and RefreshImage would find nothing new.
+    // Each upload clears the flag, so a pending hash is never from before it.
+    // An image the GPU has drawn is hashed every time, as before: its own readback may have changed
+    // its memory meanwhile, and that older copy must not be uploaded over what was drawn since.
+    if (False(image.flags & ImageFlagBits::MaybeCpuDirty) ||
+        True(image.flags & ImageFlagBits::GpuModified)) {
+        const u8* addr = std::bit_cast<u8*>(image.info.guest_address);
+        image.hash = XXH3_64bits(addr, image.info.guest_size);
+    }
     image.flags |= ImageFlagBits::MaybeCpuDirty;
     UntrackImage(image_id);
 }
