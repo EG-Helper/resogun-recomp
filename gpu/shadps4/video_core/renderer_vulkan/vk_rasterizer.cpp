@@ -280,12 +280,20 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         const auto htile_address = regs.depth_htile_data_base.GetAddress();
         const auto& hint = DbExtent();
         auto& [image_id, desc] = db_desc;
-        const u32 tag = 2;
+        // resogun: depths for a picture in plain rows, which the game reads itself: its maps of the
+        // ground. Asked of the registers and not of the masks, so that all draws of a pass get the
+        // same depths. A draw into depths alone can have a target of an earlier pass left there; in
+        // the 162 recorded ones that do, it has another size.
+        const auto& first = regs.color_buffers[0];
+        const bool whole =
+            first && !first.IsTiled() && hint.Valid() && CbExtent(0).raw == hint.raw;
+        const u32 tag = whole ? 3 : 2;
         image_id = bound_images.emplace_back(FindTargetMemoized(
             desc, last_targets[AmdGpu::NUM_COLOR_BUFFERS],
             [&] {
                 std::construct_at(&desc, regs.depth_buffer, regs.depth_view, regs.depth_control,
                                   htile_address, hint);
+                desc.whole = whole;
             },
             tag, regs.depth_buffer, regs.depth_view, regs.depth_control, htile_address, hint));
         auto& image = texture_cache.GetImage(image_id);
