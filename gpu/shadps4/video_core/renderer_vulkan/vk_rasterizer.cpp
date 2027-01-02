@@ -281,9 +281,9 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         const auto& hint = DbExtent();
         auto& [image_id, desc] = db_desc;
         // resogun: depths for a picture in plain rows, which the game reads itself: its maps of the
-        // ground. Asked of the registers, whatever the masks say, because such a pass first clears
-        // its depths with a draw that leaves the colours alone. A draw into depths alone can have a
-        // target of an earlier pass left there: that one has another size.
+        // ground. Asked of the registers and not of the masks, so that all draws of a pass get the
+        // same depths. A draw into depths alone can have a target of an earlier pass left there; in
+        // the 162 recorded ones that do, it has another size.
         const auto& first = regs.color_buffers[0];
         const bool whole =
             first && !first.IsTiled() && hint.Valid() && CbExtent(0).raw == hint.raw;

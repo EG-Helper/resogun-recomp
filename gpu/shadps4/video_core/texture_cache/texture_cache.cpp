@@ -1410,8 +1410,8 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
             // depths of the next can lie where those of the last did. A 172x211 one taken for
             // 231x211 clips the draw: the last 59 columns of that green get no kind of ground.
             // Only for these (ImageDesc::whole): nothing changes for any other pass. One of another
-            // height was never taken (ResolveOverlap's BlockDim), nor one with longer rows in
-            // memory; the height is asked here so that it stays so.
+            // height was never taken (ResolveOverlap's BlockDim), nor one with rows of another
+            // length in memory; the height is asked here so that it stays so.
             if (const auto& there = slot_images[cache_id];
                 desc.whole && there.info.props.is_depth &&
                 there.info.guest_address == info.guest_address &&
