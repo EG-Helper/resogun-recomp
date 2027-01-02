@@ -80,6 +80,9 @@ public:
         /// resogun: the shader reads with integer coordinates (ImageResource::needs_native), not
         /// normalized sampling. Gates ResolveOverlap's partial height views.
         bool needs_native{true};
+        /// resogun: depths for a picture that the game reads itself (Rasterizer::PrepareRenderState):
+        /// FindImage takes no narrower or lower one that is left at their address.
+        bool whole{false};
 
         ImageDesc() = default;
         ImageDesc(const AmdGpu::Image& image, const Shader::ImageResource& desc)
@@ -633,6 +636,7 @@ private:
         bool exact_fmt = false;
         BindingType binding{};
         bool needs_native = true;
+        bool whole = false;
         u32 levels = 0;
         u32 layers = 0;
         u64 generation = ~0ULL;

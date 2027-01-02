@@ -1315,7 +1315,8 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         cached.size == info.guest_size && cached.extent == info.size &&
         cached.format == info.pixel_format && cached.type == info.type &&
         cached.exact_fmt == exact_fmt && cached.binding == desc.type &&
-        cached.needs_native == desc.needs_native && cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
+        cached.needs_native == desc.needs_native && cached.whole == desc.whole &&
+        cached.levels == info.resources.levels && cached.layers == info.resources.layers &&
         False(slot_images[cached.image_id].flags & ImageFlagBits::RampSibling) &&
         !ResogunToggle::Disabled(ResogunToggle::FindImageCache)) {
         Image& image = slot_images[cached.image_id];
@@ -1403,6 +1404,23 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     int view_slice{-1};
     if (!image_id) {
         for (const auto& cache_id : image_ids) {
+            // resogun: what ResolveOverlap does for colour targets, for the depths of the maps of
+            // the ground. While a course loads, Everybody's Golf draws the kind and the height of
+            // the ground around each green and reads them back, one green after another, and the
+            // depths of the next can lie where those of the last did. A 172x211 one taken for
+            // 231x211 clips the draw: the last 59 columns of that green get no kind of ground.
+            // Only for these (ImageDesc::whole): the scene's depths are asked for with and without
+            // the padding of their last rows, and have to stay one image.
+            if (const auto& there = slot_images[cache_id];
+                desc.whole && there.info.props.is_depth &&
+                there.info.guest_address == info.guest_address &&
+                (there.info.size.width < info.size.width ||
+                 there.info.size.height < info.size.height)) {
+                if (scheduler.CurrentTick() - there.tick_accessed_last > NumFramesBeforeRemoval) {
+                    FreeImage(cache_id);
+                }
+                continue;
+            }
             view_mip = -1;
             view_slice = -1;
 
@@ -1510,6 +1528,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         .exact_fmt = exact_fmt,
         .binding = desc.type,
         .needs_native = desc.needs_native,
+        .whole = desc.whole,
         .levels = info.resources.levels,
         .layers = info.resources.layers,
         .generation = registry_generation.load(std::memory_order_relaxed),

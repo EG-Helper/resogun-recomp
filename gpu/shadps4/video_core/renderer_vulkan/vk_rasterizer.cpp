@@ -280,12 +280,18 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
         const auto htile_address = regs.depth_htile_data_base.GetAddress();
         const auto& hint = DbExtent();
         auto& [image_id, desc] = db_desc;
-        const u32 tag = 2;
+        // resogun: depths for a picture in plain rows, which the game reads itself: its maps of the
+        // ground. Asked of the registers, whatever the masks say, because such a pass first clears
+        // its depths with a draw that leaves the colours alone.
+        const auto& first = regs.color_buffers[0];
+        const bool whole = first && !first.IsTiled();
+        const u32 tag = whole ? 3 : 2;
         image_id = bound_images.emplace_back(FindTargetMemoized(
             desc, last_targets[AmdGpu::NUM_COLOR_BUFFERS],
             [&] {
                 std::construct_at(&desc, regs.depth_buffer, regs.depth_view, regs.depth_control,
                                   htile_address, hint);
+                desc.whole = whole;
             },
             tag, regs.depth_buffer, regs.depth_view, regs.depth_control, htile_address, hint));
         auto& image = texture_cache.GetImage(image_id);
